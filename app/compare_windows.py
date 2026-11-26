@@ -145,23 +145,31 @@ def data_figure(data, site_ids):
     return fig
 
 
-def window(window_id, title, content, n, width=520, height=620):
-    """a floating window, cascaded by n"""
+def window(window_id, title, content, n, width=480, height=700):
+    """a floating window, cascaded by n; resized from its bottom-right corner (the plots follow), never taller than
+    the browser window"""
     return html.Div([
-        html.Div([html.Span(title, style={'fontWeight': 600, 'fontSize': '14px'}),
+        html.Div([html.Span(title, style={'fontWeight': 600, 'fontSize': '14px', 'overflow': 'hidden', 'textOverflow': 'ellipsis'}),
                   html.Button('×', id={'type': 'compare-close', 'index': window_id}, n_clicks=0, title='Close',
                               style={'border': 'none', 'background': 'none', 'fontSize': '20px', 'lineHeight': '18px', 'cursor': 'pointer'})],
                  className='window-header'),
-        html.Div(content, style={'height': f'{height - 40}px', 'overflow': 'hidden'}),
+        html.Div(content, className='compare-window-body'),
     ], id=window_id, className='compare-window',
-        style={'top': f'{90 + 30 * (n % 8)}px', 'left': f'{120 + 30 * (n % 8)}px', 'width': f'{width}px', 'height': f'{height}px'})
+        style={'top': f'{80 + 30 * (n % 8)}px', 'left': f'{120 + 30 * (n % 8)}px', 'width': f'{width}px',
+               'height': f'min({height}px, calc(100vh - {100 + 30 * (n % 8)}px))'})
 
 
-def tabs(model_fig, data_fig, height):
-    graph = {'style': {'height': f'{height - 90}px'}, 'config': {'displaylogo': False}}
-    return dcc.Tabs([dcc.Tab(label='Model', children=[dcc.Graph(figure=model_fig, **graph)]),
-                     dcc.Tab(label='Data fit', children=[dcc.Graph(figure=data_fig, **graph)])],
-                    style={'height': '40px'})
+def graph(fig):
+    """a plot filling its window (and following it when the window is resized)"""
+    return dcc.Graph(figure=fig, responsive=True, style={'height': '100%', 'width': '100%'}, config={'displaylogo': False})
+
+
+def tabs(model_fig, data_fig, height=None):
+    fill = {'height': '100%'}
+    return dcc.Tabs([dcc.Tab(label='Model', children=[graph(model_fig)], style={'padding': '6px'}, selected_style={'padding': '6px'}),
+                     dcc.Tab(label='Data fit', children=[graph(data_fig)], style={'padding': '6px'}, selected_style={'padding': '6px'})],
+                    style={'height': '36px'}, parent_style={'height': '100%', 'display': 'flex', 'flexDirection': 'column'},
+                    content_style={'flex': '1', 'minHeight': 0, **fill})
 
 
 def add_callbacks(app, section):
@@ -238,12 +246,10 @@ def add_callbacks(app, section):
             window_id = f"compare-{item[0]}-{item[1]}-{click['ts']}"
             if item[0] == 'borehole':
                 fig = models_figure(sesh.models, [], 'elevation', rho_range, sesh.boreholes, [item[1]])
-                content = dcc.Graph(figure=fig, style={'height': '560px'}, config={'displaylogo': False})
-                windows.append(window(window_id, f'Borehole {item[1]}', content, state['n'], width=380))
+                windows.append(window(window_id, f'Borehole {item[1]}', graph(fig), state['n'], width=380, height=640))
             else:
-                content = tabs(models_figure(sesh.models, [item[1]], s.y_axis, rho_range),
-                               data_figure(sesh.data, [item[1]]), 620)
-                windows.append(window(window_id, f'TEM sounding {item[1]}', content, state['n']))
+                content = tabs(models_figure(sesh.models, [item[1]], s.y_axis, rho_range), data_figure(sesh.data, [item[1]]))
+                windows.append(window(window_id, f'TEM sounding {item[1]}', content, state['n'], width=480, height=700))
             return windows, state
 
         # Ctrl + Alt: the comparison window
@@ -256,9 +262,10 @@ def add_callbacks(app, section):
         model_fig = models_figure(sesh.models, sites, s.y_axis, rho_range, getattr(sesh, 'boreholes', None), bhs)
         title = ', '.join([f'site {i}' for i in sites] + [f'borehole {i}' for i in bhs])
         title = f'Comparison: {title}' if len(title) < 70 else f'Comparison: {len(sites)} sites, {len(bhs)} boreholes'
-        content = tabs(model_fig, data_figure(sesh.data, sites), 660) if sites else \
-            dcc.Graph(figure=model_fig, style={'height': '600px'}, config={'displaylogo': False})
-        # redrawn in place (the browser keeps where it was dragged to, assets/compare_windows.js)
+        content = tabs(model_fig, data_figure(sesh.data, sites)) if sites else graph(model_fig)
+        # redrawn in place (the browser keeps where it was dragged to and its size, assets/compare_windows.js);
+        # tall and narrow, like a log, wider only when boreholes sit next to the models
         windows = [w for w in windows if w['props']['id'] != state['window_id']]
-        windows.append(window(state['window_id'], title, content, state.get('group_n', 0), width=880, height=660))
+        windows.append(window(state['window_id'], title, content, state.get('group_n', 0),
+                              width=640 if bhs else 520, height=860))
         return windows, state

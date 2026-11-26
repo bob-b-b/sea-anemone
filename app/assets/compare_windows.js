@@ -1,5 +1,6 @@
-// Floating sounding / comparison windows (compare_windows.py): dragged by their title bar. Where a window was dragged
-// to is remembered by its id, so the comparison window stays put when it is redrawn with a new sounding.
+// Floating sounding / comparison windows (compare_windows.py): dragged by their title bar, resized by their
+// bottom-right corner (CSS resize; the plots inside follow). Where a window was dragged to, and the size it was given,
+// are remembered by its id, so the comparison window stays as it was when it is redrawn with a new sounding.
 (function () {
     if (window.anemoneCompareWindows !== undefined) return;
     const positions = window.anemoneCompareWindows = {};
@@ -27,14 +28,35 @@
 
     document.addEventListener('mouseup', () => { drag = null; }, true);
 
-    // put redrawn windows back where they were dragged to
-    new MutationObserver(() => {
+    // sizes the user gave a window (by its bottom-right corner), so a redrawn comparison window keeps them
+    const sizes = {};
+    let resizing = null;
+    document.addEventListener('mousedown', e => {
+        const win = e.target.closest && e.target.closest('.compare-window');
+        if (!win) return;
+        const r = win.getBoundingClientRect();
+        // the browser's resize grip: the bottom-right corner
+        if (e.clientX > r.right - 18 && e.clientY > r.bottom - 18) resizing = win;
+    }, true);
+    document.addEventListener('mouseup', () => {
+        if (resizing) sizes[resizing.id] = [resizing.offsetWidth, resizing.offsetHeight];
+        resizing = null;
+    }, true);
+
+    // put redrawn windows back where they were dragged to, at the size they were given
+    const restore = () => {
         document.querySelectorAll('.compare-window').forEach(w => {
             const p = positions[w.id];
             if (p && (w.style.left !== p[0] + 'px' || w.style.top !== p[1] + 'px')) {
                 w.style.left = p[0] + 'px';
                 w.style.top = p[1] + 'px';
             }
+            const s = sizes[w.id];
+            if (s && (w.offsetWidth !== s[0] || w.offsetHeight !== s[1])) {
+                w.style.width = s[0] + 'px';
+                w.style.height = s[1] + 'px';
+            }
         });
-    }).observe(document.body, { childList: true, subtree: true });
+    };
+    new MutationObserver(restore).observe(document.body, { childList: true, subtree: true });
 })();
