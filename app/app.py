@@ -240,7 +240,7 @@ def section_selection_patch(panel):
     if not hasattr(panel, '_site_buffer_site_x'):
         return no_update
     selection = go.Figure()
-    x_range = apply_site_buffer(selection, panel._site_buffer_site_x, panel.buffer, getattr(panel, 'zoom_to_buffer', True))
+    x_range = apply_site_buffer(selection, panel._site_buffer_site_x, panel.buffer, panel.buffer_zoom() if hasattr(panel, 'buffer_zoom') else True)
     patch = Patch()
     patch['layout']['shapes'] = (
         panel._site_buffer_static_shapes
@@ -296,7 +296,15 @@ function(hoverData) {
         const src = document.querySelector('#' + srcId + ' .js-plotly-plot');
         const meta = src && src.layout && src.layout.meta;
         const x = num(hoverData.points[0].x);
-        if (meta && meta.site_x && !isNaN(x)) {
+        const y = num(hoverData.points[0].y);
+        if (meta && meta.site_ux && !isNaN(x) && !isNaN(y)) {
+            // 3D view: the site nearest to the hovered point (UTM easting / northing)
+            let bestD = Infinity;
+            for (let i = 0; i < meta.site_ux.length; i++) {
+                const d = (meta.site_ux[i] - x) ** 2 + (meta.site_uy[i] - y) ** 2;
+                if (d < bestD) { bestD = d; site = meta.site_id[i]; }
+            }
+        } else if (meta && meta.site_x && !isNaN(x)) {
             let bestD = Infinity;
             for (let i = 0; i < meta.site_x.length; i++) {
                 const d = Math.abs(num(meta.site_x[i]) - x);
@@ -321,8 +329,8 @@ function(hoverData) {
     return site;
 }
 """
-# one callback per section, since each section panel is only in some of the layouts
-for section_id in [dbdt2.id, mod2.id]:
+# one callback per section, since each section panel is only in some of the layouts (and the 3D view)
+for section_id in [dbdt2.id, mod2.id, mod3d.id]:
     app.clientside_callback(
         map_hover_js,
         Output('map-hover-site', 'data', allow_duplicate=True),
@@ -441,7 +449,7 @@ def update_model_on_review(_, invert_color):
     prevent_initial_call=True
 )
 def update_model_on_interpret(_, invert_color):
-    mod2.zoom_to_buffer = False   # the whole line / survey: no buffer paging in Interpret
+    mod2.zoom_to_buffer = False   # a line in full (ModelSection.buffer_zoom)
     mod2.dataframe = sesh.models.copy() if sesh.models is not None else None
     return mod2.render()
 

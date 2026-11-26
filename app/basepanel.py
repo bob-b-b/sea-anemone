@@ -146,6 +146,11 @@ def apply_site_buffer(fig, site_x, buffer, zoom=True):
     if zoom and len(in_view):
         xrange = [in_view.iloc[0] - dx, in_view.iloc[-1] + dx]
         fig.update_xaxes(range=xrange, autorange=False)
+    elif len(in_view) and len(in_view) < len(site_x):
+        # not zoomed: the buffer window is shaded instead (named like the selection, so it moves with it)
+        fig.add_shape(type='rect', xref='x', yref='paper', x0=in_view.min() - dx, x1=in_view.max() + dx, y0=0, y1=1,
+                      line=dict(color='rgba(0,0,0,0.5)', width=1), fillcolor='rgba(255,255,255,0.18)', layer='above',
+                      name='site-selection')
     pos = np.flatnonzero(site_x.index.isin(buffer.selected))
     for run in np.split(pos, np.flatnonzero(np.diff(pos) > 1) + 1) if len(pos) else []:
         fig.add_shape(type='rect', xref='x', yref='paper', x0=site_x.iloc[run[0]] - dx, x1=site_x.iloc[run[-1]] + dx,
@@ -156,6 +161,14 @@ def apply_site_buffer(fig, site_x, buffer, zoom=True):
 
 def site_buffer_static_shapes(fig):
     return [shape.to_plotly_json() for shape in fig.layout.shapes or () if shape.name != 'site-selection']
+
+
+# resistivity colours (from the earlier version): conductive dark blue -> blue -> cyan -> green -> yellow -> orange ->
+# red -> magenta -> purple -> light lavender resistive; the 16 base colours of the usual TEM software, evenly spaced
+RESISTIVITY_COLORSCALE = [[i / 15, c] for i, c in enumerate([
+    'rgb(0,0,190)', 'rgb(0,75,220)', 'rgb(0,150,235)', 'rgb(0,200,255)', 'rgb(80,240,255)', 'rgb(30,210,0)',
+    'rgb(180,255,30)', 'rgb(255,255,0)', 'rgb(255,195,0)', 'rgb(255,115,0)', 'rgb(255,0,0)', 'rgb(255,0,120)',
+    'rgb(140,40,180)', 'rgb(165,70,220)', 'rgb(195,130,240)', 'rgb(230,155,240)'])]
 
 
 def axis_menu(target, options, value=None, live=True):
@@ -521,15 +534,22 @@ class Panel:
             self.settings.add_callbacks(app)
             def update_render(*args):
                 for key, arg in zip(self.settings.flat_keys, args):
+                    # an emptied (or half-typed) number box sends None / '': keep the setting as it was
+                    if arg is None or arg == '':
+                        continue
                     if isinstance(arg, dict) and 'hex' in arg:
                         arg = arg['hex']
-                    
+
                     if hasattr(self.settings, key):
-                        if self.settings.schema['properties'][key].get('type')=='integer':
-                            arg = int(arg)
-                        elif self.settings.schema['properties'][key].get('type')=='number':
-                            arg = float(arg)
-                        elif self.settings.schema['properties'][key].get('type')=='boolean':
+                        kind = self.settings.schema['properties'][key].get('type')
+                        try:
+                            if kind == 'integer':
+                                arg = int(float(arg))
+                            elif kind == 'number':
+                                arg = float(arg)
+                        except (TypeError, ValueError):
+                            continue
+                        if kind == 'boolean':
                             arg = (arg=='true' or arg is True)
                         setattr(self.settings, key, arg)
                     elif '-' in key:

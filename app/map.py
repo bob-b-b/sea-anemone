@@ -461,7 +461,7 @@ class Map(Panel):
                           dragmode='pan' if self.settings.dragmode == 'drawline' else self.settings.dragmode)
         
         if show_mean_res:
-            from model import colour_range, colour_ticks, colour_title, section_values
+            from model import colour_range, colour_ticks, colourbar_ticks, colour_title, section_values
             self.make_grid(sesh.models)
             kind, top, bot = parse_mean_res(self.settings.mean_res)
             interval = f'{top:g} to {bot:g} m elev.' if kind == 'elevation' else f'{top:g}-{bot:g} m depth'
@@ -471,9 +471,9 @@ class Map(Panel):
             quantity = getattr(colours, 'quantity', 'resistivity')
             zmin, zmax = colour_range(colours) if colours is not None else (0, 2)
             fig.add_trace(self.grid.graph_object(
-                section_values(values, quantity), zmin=zmin, zmax=zmax, colorscale='Turbo', name='Mean Res',
+                section_values(values, quantity), zmin=zmin, zmax=zmax, colorscale=RESISTIVITY_COLORSCALE, name='Mean Res',
                 reversescale=bool(getattr(colours, 'reverse_colorscale', False)),
-                colorbar_ticks=colour_ticks(zmin, zmax),
+                colorbar_ticks=colourbar_ticks(colours, zmin, zmax) if colours is not None else colour_ticks(zmin, zmax),
                 colorbar_title=f'mean {quantity} {interval}: {colour_title(colours) if colours is not None else ""} \u25be'))
         else:
             # plotly.js keeps a trace's map layers where they were first created, so the mean-res layer must exist
@@ -821,11 +821,7 @@ class Map(Panel):
             line_id = ctx.triggered_id['line']
             self.lines = self.lines[self.lines['line'] != line_id] if line_id != -1 else self.lines.iloc[0:0]
             if len(self.lines) == 0:
-                self.lines = None
-                # line_update only rebuilds the per-line columns while there are lines
-                for df in (sesh.data, sesh.site, sesh.models):
-                    if df is not None:
-                        clean_table(df)
+                self.lines = None   # update_site_table removes the per-line columns
             sesh.lines = None if self.lines is None else self.lines.copy()
             sesh.update_site_table()
 

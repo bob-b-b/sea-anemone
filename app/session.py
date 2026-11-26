@@ -16,10 +16,17 @@ class SessionSettings:
     sub: PanelSettings = None
 
 def clean_table(df):
-    for col in df.columns:
-        if col.startswith('_line'):
-            del df[col]
-    return df
+    """df without the per-line columns (_line_<id>_x/_y); a new table, df itself is left as it is (other callbacks
+    may be reading it)"""
+    if df is None:
+        return None
+    return df.drop(columns=[c for c in df.columns if str(c).startswith('_line')])
+
+
+# the site table and the per-line columns are rebuilt by callbacks running in parallel threads (save, map, sections);
+# one at a time, or two rebuilds append the same columns twice
+import threading
+_TABLE_LOCK = threading.RLock()
 
 @nosj
 class Session:
@@ -197,6 +204,10 @@ class Session:
         return self.site        
 
     def update_site_table(self):
+        with _TABLE_LOCK:
+            return self._update_site_table()
+
+    def _update_site_table(self):
         site = None
 
         if self.data is not None:
@@ -230,43 +241,42 @@ class Session:
 
         self.site = site
         self.line_update()
-        return site
-        
+        return self.site
+
     def line_update(self):
-        if self.lines is not None and self.data is not None:
-            self.data   = clean_table(self.data)
-            self.site   = clean_table(self.site)
-
-            if self.models is not None: 
-                self.models = clean_table(self.models)
-
-            from map import Profile
-            new_cols = []
+        """distance along / across each drawn line (_line_<id>_x / _y) of every site, in the site, data and model
+        tables; without lines those columns are removed"""
+        with _TABLE_LOCK:
+            if self.data is None or self.site is None:
+                return
+            has_lines = self.lines is not None and len(self.lines) > 0
+            if not has_lines and not any(str(c).startswith('_line') for c in self.data.columns):
+                return   # nothing to add or remove: the tables stay the same objects
+            # built on clean copies and assigned at the end, so a reader never sees a half-built table
+            site, data = clean_table(self.site), clean_table(self.data)
+            models = clean_table(self.models)
             new_site_data = {}
-            for line_id in self.lines.line.unique():
-                c_line = self.lines[self.lines.line==line_id]
-                x_axis, y_axis = f'_line_{line_id:0.0f}_x', f'_line_{line_id:0.0f}_y'
-                lat, lon = c_line['latitude'].values, c_line['longitude'].values
-                sec = Profile(lat, lon)
-                self.lines.loc[self.lines.line==line_id, 'length'] = sec.cumulative_length
-                self.lines.loc[self.lines.line==line_id, 'total_length'] = sec.length
-                x, y = sec(self.site['latitude'].values, self.site['longitude'].values)
-                new_site_data[x_axis] = x
-                new_site_data[y_axis] = y
-
+            if has_lines:
+                from map import Profile
+                lines = self.lines.copy()
+                for line_id in lines.line.unique():
+                    rows = lines.line == line_id
+                    c_line = lines[rows].sort_values('node') if 'node' in lines.columns else lines[rows]
+                    sec = Profile(c_line['latitude'].values, c_line['longitude'].values)
+                    lines.loc[c_line.index, 'length'] = sec.cumulative_length
+                    lines.loc[rows, 'total_length'] = sec.length
+                    x, y = sec(site['latitude'].values, site['longitude'].values)
+                    new_site_data[f'_line_{line_id:0.0f}_x'] = x
+                    new_site_data[f'_line_{line_id:0.0f}_y'] = y
+                self.lines = lines
             if new_site_data:
-                self.site = pd.concat(
-                    [self.site, pd.DataFrame(new_site_data, index=self.site.index)], axis=1
-                )
-                # site_cols = self.site.set_index('site_id')[list(new_site_data.keys())]
-                # self.data = self.data.merge(site_cols, left_on='site_id', right_index=True, how='left').copy()
-                # if self.models is not None:
-                #     self.models = self.models.merge(site_cols, left_on='site_id', right_index=True, how='left').copy()
-                site_cols = self.site.set_index('site_id')[list(new_site_data.keys())]
-                self.data = self.data.merge(site_cols, left_on='site_id', right_index=True, how='left').copy()
-                if self.models is not None:
-                    self.models = self.models.merge(site_cols, left_on='site_id', right_index=True, how='left').copy()
-                    
+                site = pd.concat([site, pd.DataFrame(new_site_data, index=site.index)], axis=1)
+                site_cols = site.set_index('site_id')[list(new_site_data)]
+                data = data.merge(site_cols, left_on='site_id', right_index=True, how='left')
+                if models is not None:
+                    models = models.merge(site_cols, left_on='site_id', right_index=True, how='left')
+            self.site, self.data, self.models = site, data, models
+
 
     @classmethod
     def from_workbench(cls, fname):

@@ -1,4 +1,5 @@
 from basepanel import *
+from dataclasses import field
 import numpy as np
 import pandas as pd
 
@@ -35,14 +36,21 @@ def colour_ticks(zmin, zmax):
 
 
 def colour_title(settings):
-    return axis_title('conductivity' if getattr(settings, 'quantity', 'resistivity') == 'conductivity' else 'resistivity')
+    title = axis_title('conductivity' if getattr(settings, 'quantity', 'resistivity') == 'conductivity' else 'resistivity')
+    return 'log10 ' + title if getattr(settings, 'log_colorbar', False) else title
+
+
+def colourbar_ticks(settings, zmin, zmax):
+    """the values at round positions, or (log colour bar) plotly's own ticks of the log10 values"""
+    return {} if getattr(settings, 'log_colorbar', False) else colour_ticks(zmin, zmax)
 
 
 def section_colorbar(settings):
     """horizontal colour bar under the section's x axis (the figure keeps a fixed bottom margin for it)"""
     zmin, zmax = colour_range(settings)
     return dict(orientation='h', yref='container', y=0.01, yanchor='bottom', x=0.5, xanchor='center', len=0.5,
-                thickness=10, tickangle=0, title=dict(text=colour_title(settings), side='right'), **colour_ticks(zmin, zmax))
+                thickness=10, tickangle=0, title=dict(text=colour_title(settings), side='right'),
+                **colourbar_ticks(settings, zmin, zmax))
 
 
 def misfit_by_site(models, site_table=None):
@@ -52,7 +60,7 @@ def misfit_by_site(models, site_table=None):
     return models.groupby('site_id')['misfit'].first()
 
 
-def section_grid(df, x_axis, y_axis, bars=True, doi=True, max_rows=600):
+def section_grid(df, x_axis, y_axis, bars=True, doi=True, max_rows=600, bar_width=None):
     """
     Everything a model section needs, cell by cell:
       sites       per site (sorted along x): x, elevation, doi (depth), doi_y (in y units), left/right column edge
@@ -77,11 +85,12 @@ def section_grid(df, x_axis, y_axis, bars=True, doi=True, max_rows=600):
     x = sites['x'].to_numpy(float)
     gaps = np.diff(x)
     spacing = np.median(gaps[gaps > 0]) if (gaps > 0).any() else 1.0
-    half = 0.5 * spacing
+    # bars: bar_width wide (x units) where there is room, else one site spacing
+    half = 0.5 * bar_width if bar_width and bar_width > 0 else 0.5 * spacing
     mids = (x[:-1] + x[1:]) / 2
     left = np.r_[x[0] - half, mids] if len(x) else x
     right = np.r_[mids, x[-1] + half] if len(x) else x
-    if bars:   # no wider than one site spacing, so gaps in the survey stay gaps
+    if bars:   # no wider than the bar width, so gaps in the survey stay gaps (and never into the neighbour's column)
         left, right = np.maximum(left, x - half), np.minimum(right, x + half)
     sites['left'], sites['right'] = left, right
     edges, column_site = [left[0]], []
@@ -246,22 +255,28 @@ class ModelGraph(Panel):
     
 @nosj
 class ModelSectionSettings(PanelSettings):
-    y_axis: Literal['depth', 'elevation'] = 'depth'
-    x_axis: Literal['daytime', 'site_id'] = 'site_id'
-    bars: bool=True
-    misfit: bool=True
-    doi: bool=True
-    # cells below the DOI: drawn faded, or not at all
-    doi_style: Literal['faded', 'hidden'] = 'faded'
-    radius : float=100.0
+    # the settings form shows them in this order, with these titles (as in the earlier version)
+    x_axis: Literal['daytime', 'site_id'] = field(default='site_id', metadata={'title': 'x axis'})
+    y_axis: Literal['depth', 'elevation'] = field(default='elevation', metadata={'title': 'y axis'})
     # colour range, always as resistivities [Ω·m] (also when conductivity is shown); the colour bar shows the values
-    vmin: float=1.0
-    vmax: float=500.
-    quantity: Literal['resistivity', 'conductivity'] = 'resistivity'
-    reverse_colorscale: bool = False
+    vmin: float = field(default=1.0, metadata={'title': 'Colour scale min [Ω·m]'})
+    vmax: float = field(default=500., metadata={'title': 'Colour scale max [Ω·m]'})
+    quantity: Literal['resistivity', 'conductivity'] = field(default='resistivity', metadata={'title': 'Show'})
+    reverse_colorscale: bool = field(default=False, metadata={'title': 'Reverse colour scale'})
+    # colour bar labelled with log10 of the values instead of the values
+    log_colorbar: bool = field(default=False, metadata={'title': 'Log colour bar'})
+    bars: bool = field(default=True, metadata={'title': 'Show as bars'})
+    # each bar this % of the section's length wide (squeezed where sites are closer), so short and long lines look
+    # alike; 0: one site spacing
+    bar_width_percent: float = field(default=2.5, metadata={'title': 'Bar width (% of section length)'})
+    misfit: bool = field(default=True, metadata={'title': 'Misfit'})
+    doi: bool = field(default=True, metadata={'title': 'DOI'})
+    # cells below the DOI: drawn faded, or not at all
+    doi_style: Literal['faded', 'hidden'] = field(default='faded', metadata={'title': 'Below DOI'})
+    radius: float = field(default=100.0, metadata={'title': 'TEM radius [m]'})
     # boreholes within this distance [m] of the line (or of a site) are drawn in the section
-    boreholes: bool = True
-    borehole_radius: float = 100.0
+    boreholes: bool = field(default=True, metadata={'title': 'Boreholes'})
+    borehole_radius: float = field(default=100.0, metadata={'title': 'Borehole radius [m]'})
 
     def __getattribute__(self, name):
         x_axis = super().__getattribute__(name)
@@ -355,6 +370,26 @@ class ModelSection(Panel):
                     style={'height': '100%'} 
                 )
     
+    def bar_width(self, df, x_axis):
+        """bar width in x units: bar_width_percent of the section length (a line's length, else the x range of the
+        sites), or None for one site spacing"""
+        from __main__ import sesh
+        percent = float(getattr(self.settings, 'bar_width_percent', 0) or 0)
+        if percent <= 0:
+            return None
+        if x_axis.startswith('_line') and sesh.lines is not None:
+            line_id = int(float(x_axis.split('_')[-2]))
+            length = sesh.lines.loc[sesh.lines.line == line_id, 'total_length'].max()
+        else:
+            x = site_positions(df, x_axis).astype(float)
+            length = np.ptp(x) if len(x) > 1 else 0.
+        return percent / 100. * length if np.isfinite(length) and length > 0 else None
+
+    def buffer_zoom(self):
+        """zoom to the buffer window: always in QC; in Interpret (zoom_to_buffer False) not along a line, which is
+        shown in full"""
+        return self.zoom_to_buffer or not self.settings.x_axis.startswith('_line')
+
     def axis_controls_style(self, show):
         # the radius box only applies to lines, so it's only shown while the x-axis is a line
         return {
@@ -438,13 +473,13 @@ class ModelSection(Panel):
             self._site_buffer_static_shapes = site_buffer_static_shapes(fig)
             return fig
 
-        sec = section_grid(df, x_axis, y_axis, bars=self.settings.bars)
+        sec = section_grid(df, x_axis, y_axis, bars=self.settings.bars, bar_width=self.bar_width(df, x_axis))
         site_misfit = misfit_by_site(df, sesh.site)
         colorbar = section_colorbar(self.settings)
         z = section_values(sec['res'], self.settings.quantity)
         zmin, zmax = colour_range(self.settings)
         fig = go.Figure()
-        common = dict(x=sec['x_edges'], y=sec['y_edges'], zmin=zmin, zmax=zmax, colorscale='Turbo',
+        common = dict(x=sec['x_edges'], y=sec['y_edges'], zmin=zmin, zmax=zmax, colorscale=RESISTIVITY_COLORSCALE,
                       reversescale=self.settings.reverse_colorscale, zsmooth=False, hoverongaps=False)
         unit = 'mS/m' if self.settings.quantity == 'conductivity' else 'Ω·m'
         value = np.where(np.isfinite(sec['res']), 1000. / sec['res'], np.nan) if self.settings.quantity == 'conductivity' else sec['res']
@@ -483,8 +518,8 @@ class ModelSection(Panel):
         site_x = site_positions(df, x_axis)
         self._site_buffer_site_x = site_x
         self.add_boreholes(fig, df, sec, x_axis, y_axis)
-        # QC pages through the sites with the buffer window; Interpret (no buffer paging) shows the whole line / survey
-        apply_site_buffer(fig, site_x, self.buffer, self.zoom_to_buffer)
+        # the buffer window from QC; in Interpret a line is shown in full
+        apply_site_buffer(fig, site_x, self.buffer, self.buffer_zoom())
 
         # y: always set explicitly (depth down, elevation up), down to a little below the deepest DOI
         fig.update_layout(yaxis_range=sec['y_range'], yaxis_autorange=False)   # not update_yaxes: that also sets the misfit axis
@@ -501,7 +536,7 @@ class ModelSection(Panel):
             hovermode='x',
             # keeps the user's zoom when the section is redrawn for something else (mean-res depth on the map,
             # colours...); a new buffer window or axis still sets the range
-            uirevision=f'{x_axis}-{y_axis}-{"window" if self.zoom_to_buffer else "all"}',
+            uirevision=f'{x_axis}-{y_axis}-{"window" if self.buffer_zoom() else "all"}',
             meta={**site_lookup(df, x_axis), 'menus': self.axis_menus()},
         )
         if x_axis == 'daytime':
@@ -531,8 +566,10 @@ class ModelSection(Panel):
             prevent_initial_call=True
         )
         def update_radius(radius):
-            self.settings.radius=radius
-            return radius
+            if radius is None or radius == '' or float(radius) <= 0:
+                raise PreventUpdate   # emptied or still being typed: keep the radius
+            self.settings.radius = float(radius)
+            return self.settings.radius
 
         @app.callback(
             self.output,

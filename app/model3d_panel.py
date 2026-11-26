@@ -4,6 +4,7 @@ the map's mean resistivity layer and, optionally, the satellite image underneath
 (range, conductivity, reversed scale) unless changed in its own settings.
 """
 from basepanel import *
+from dataclasses import field
 import io
 import math
 import numpy as np
@@ -11,25 +12,26 @@ import pandas as pd
 import plotly.graph_objects as go
 import utm
 
-from model import colour_range, colour_ticks, colour_title, section_values
+from model import colour_range, colourbar_ticks, colour_title, section_values
 
 
 @nosj
 class Model3DSettings(PanelSettings):
-    z: Literal['elevation', 'depth'] = 'elevation'
+    # colours (range, conductivity, reversed, log colour bar) follow the model section's settings
+    z: Literal['elevation', 'depth'] = field(default='elevation', metadata={'title': 'Vertical axis'})
     # 0: automatic, so the models' depth is about a quarter of the survey's width (at 1:1 a survey several km wide
     # turns 100-200 m deep models into a flat sheet)
-    vertical_exaggeration: float = 0.0
+    vertical_exaggeration: float = field(default=0.0, metadata={'title': 'Vertical exaggeration (0: automatic)'})
     # half the width of a model column [m]; 0: from the site spacing
-    column_half_width: float = 0.0
-    hide_below_doi: bool = True
-    below_doi_opacity: float = 0.15
-    show_boreholes: bool = True
-    show_site_markers: bool = False
-    show_mean_res_layer: bool = False
-    show_satellite_map: bool = False
-    satellite_map_zoom: int = 15
-    show_legend: bool = False
+    column_half_width: float = field(default=0.0, metadata={'title': 'Model column half-width [m] (0: automatic)'})
+    hide_below_doi: bool = field(default=True, metadata={'title': 'Hide layers below DOI'})
+    below_doi_opacity: float = field(default=0.15, metadata={'title': 'Below-DOI opacity (0-1)'})
+    show_boreholes: bool = field(default=True, metadata={'title': 'Show boreholes'})
+    show_site_markers: bool = field(default=False, metadata={'title': 'Show site markers'})
+    show_mean_res_layer: bool = field(default=False, metadata={'title': 'Show mean res layer (map interval)'})
+    show_satellite_map: bool = field(default=False, metadata={'title': 'Show satellite map'})
+    satellite_map_zoom: int = field(default=15, metadata={'title': 'Satellite map detail (zoom)'})
+    show_legend: bool = field(default=False, metadata={'title': 'Show legend'})
 
 
 class Model3D(Panel):
@@ -133,6 +135,8 @@ class Model3D(Panel):
             margin=dict(l=0, r=0, t=30, b=0), title=dict(text='3D model', x=0.01, y=0.98),
             showlegend=bool(s.show_legend), legend=dict(x=0.01, y=0.95),
             uirevision='model_3d',   # keeps the camera when the figure is redrawn
+            # site positions, so hovering the view moves the map's hover marker (map_hover_js in app.py)
+            meta={'site_id': tops.index.tolist(), 'site_ux': tops['_x'].round(1).tolist(), 'site_uy': tops['_y'].round(1).tolist()},
         )
         return fig
 
@@ -153,10 +157,10 @@ class Model3D(Panel):
         hover = [f'site {s}<br>{t:.1f}-{b:.1f} m depth<br>ρ = {r:.1f} Ω·m' for s, t, b, r in
                  zip(df['site_id'], df['top_depth'], df['bottom_depth'], df['resistivity'])]
         return go.Mesh3d(x=vx, y=vy, z=vz, i=faces[:, 0], j=faces[:, 1], k=faces[:, 2], intensity=np.repeat(value, 8),
-                         intensitymode='vertex', colorscale='Turbo', reversescale=bool(getattr(colours, 'reverse_colorscale', False)),
+                         intensitymode='vertex', colorscale=RESISTIVITY_COLORSCALE, reversescale=bool(getattr(colours, 'reverse_colorscale', False)),
                          cmin=zmin, cmax=zmax, showscale=showscale, opacity=opacity, flatshading=True,
                          lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0), hovertext=np.repeat(hover, 8), hoverinfo='text',
-                         colorbar=dict(title=dict(text=colour_title(colours), side='right'), len=0.6, x=1.0, **colour_ticks(zmin, zmax)),
+                         colorbar=dict(title=dict(text=colour_title(colours), side='right'), len=0.6, x=1.0, **colourbar_ticks(colours, zmin, zmax)),
                          name='Model', showlegend=False)
 
     def add_cage(self, fig, site, half):
@@ -223,7 +227,7 @@ class Model3D(Panel):
         level = surface - depth * ve if z_mode == 'elevation' else -depth * ve
         zmin, zmax = colour_range(colours)
         return go.Mesh3d(x=x, y=y, z=np.full(len(x), level), i=tri[:, 0], j=tri[:, 1], k=tri[:, 2], intensity=z,
-                         colorscale='Turbo', reversescale=bool(getattr(colours, 'reverse_colorscale', False)), cmin=zmin, cmax=zmax,
+                         colorscale=RESISTIVITY_COLORSCALE, reversescale=bool(getattr(colours, 'reverse_colorscale', False)), cmin=zmin, cmax=zmax,
                          showscale=False, flatshading=True, lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0),
                          hoverinfo='skip', name='mean res', opacity=0.9)
 
