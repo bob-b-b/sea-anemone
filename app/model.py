@@ -259,6 +259,9 @@ class ModelSectionSettings(PanelSettings):
     vmax: float=500.
     quantity: Literal['resistivity', 'conductivity'] = 'resistivity'
     reverse_colorscale: bool = False
+    # boreholes within this distance [m] of the line (or of a site) are drawn in the section
+    boreholes: bool = True
+    borehole_radius: float = 100.0
 
     def __getattribute__(self, name):
         x_axis = super().__getattribute__(name)
@@ -376,6 +379,47 @@ class ModelSection(Panel):
             return sesh.models.loc[np.abs(sesh.models[x_axis.replace('_x', '_y')]) < self.settings.radius]
         return self.dataframe
 
+    def borehole_positions(self, df, x_axis):
+        """{bh_id: x in the section} of the boreholes within borehole_radius: along a line their distance along it,
+        otherwise the position of the nearest site"""
+        from __main__ import sesh
+        import boreholes
+        bh = getattr(sesh, 'boreholes', None)
+        if not self.settings.boreholes or bh is None or len(bh) == 0:
+            return {}
+        sites = boreholes.borehole_sites(bh)
+        radius = float(self.settings.borehole_radius or 0)
+        positions = {}
+        if x_axis.startswith('_line'):
+            from map import Profile
+            line_id = int(float(x_axis.split('_')[-2]))
+            line = sesh.lines[sesh.lines.line == line_id].sort_values('node')
+            along, across = Profile(line['latitude'].values, line['longitude'].values)(sites['latitude'].values, sites['longitude'].values)
+            for bh_id, a, c in zip(sites['bh_id'], along, across):
+                if np.isfinite(c) and abs(c) <= radius:
+                    positions[bh_id] = float(a)
+            return positions
+        site_x = site_positions(df, x_axis)
+        for _, row in sites.iterrows():
+            near = boreholes.nearest_sites(df, row, radius, n=1)
+            if near and near[0][0] in site_x.index:
+                positions[row['bh_id']] = site_x[near[0][0]]
+        return positions
+
+    def add_boreholes(self, fig, df, sec, x_axis, y_axis):
+        from __main__ import sesh
+        import boreholes
+        positions = self.borehole_positions(df, x_axis)
+        if not positions:
+            return
+        widths = (sec['sites']['right'] - sec['sites']['left']).to_numpy(float)
+        width = 0.6 * np.median(widths) if len(widths) else 1.0
+        traces, labels = boreholes.section_traces(sesh.boreholes, boreholes.rock_colors(sesh.boreholes), positions, width, y_axis)
+        for trace in traces:
+            fig.add_trace(trace)
+        for label in labels:
+            fig.add_annotation(**label)
+
     def axis_menus(self):
         return {'x': section_x_menu(),
                 'y': axis_menu({'type': f'settings-{self.id}', 'key': 'y_axis'}, ['depth', 'elevation'], self.settings.y_axis)}
@@ -437,6 +481,7 @@ class ModelSection(Panel):
         fig.update_xaxes(range=x_range, autorange=False)
         site_x = site_positions(df, x_axis)
         self._site_buffer_site_x = site_x
+        self.add_boreholes(fig, df, sec, x_axis, y_axis)
         apply_site_buffer(fig, site_x, self.buffer)
 
         # y: always set explicitly (depth down, elevation up), down to a little below the deepest DOI

@@ -73,9 +73,14 @@ Multi_inv = MultiInversion( dataframe=sesh.data )
 Sing_inv  = Single_site(    dataframe=sesh.data, rho=10 )
 u1        = Upload(session_files=session_files)
 
+from model3d_panel import Model3D
+from report_panel import ReportPanel
+mod3d = Model3D()
+report_panel = ReportPanel()
+
 hkr       = HotKeyReminder()
 
-panels = [u1, m1, dbdt1, dbdt2, mod1, table_overview, mod2, Simple_inv, Multi_inv, Sing_inv, rhoa, hkr]
+panels = [u1, m1, dbdt1, dbdt2, mod1, table_overview, mod2, mod3d, report_panel, Simple_inv, Multi_inv, Sing_inv, rhoa, hkr]
 nodes = [node for panel in panels for node in panel.to_nodes()]
 
 
@@ -99,6 +104,12 @@ app.layout = html.Div([
     dcc.Store(id='interpret-export-excluded-sites', data=[], storage_type='memory'),
     dcc.Store(id='table-overview-refresh', data=None),
     dcc.Store(id='map-hover-site', data=None),
+    dcc.Store(id='model-3d-camera', data=None),   # last camera of the 3D view (report, export)
+    dcc.Store(id='export-request', data=None),
+    dbc.Modal([
+        dbc.ModalHeader(dbc.ModalTitle(id='borehole-compare-title')),
+        dbc.ModalBody(dcc.Graph(id='borehole-compare-graph', style={'height': '65vh'})),
+    ], id='borehole-compare-modal', size='xl', is_open=False),
     html.Div([dbc.Toast(
                     "⛔ Please Zoom or Pan in the map.",
                     id="zoom-toast",
@@ -421,6 +432,180 @@ def update_model_on_interpret(_, invert_color):
 
 
 @app.callback(
+    mod3d.output,
+    Input("interpret_layout", "n_clicks"),
+    prevent_initial_call=True
+)
+def update_3d_on_interpret(_):
+    mod3d.dataframe = sesh.models.copy() if sesh.models is not None else None
+    mod3d.selected = list(buf.selected)
+    return mod3d.render()
+
+
+@app.callback(
+    Output('model-3d-camera', 'data'),
+    Input('model_3d', 'relayoutData'),
+    State('model-3d-camera', 'data'),
+    prevent_initial_call=True,
+)
+def remember_3d_camera(relayout, camera):
+    # relayoutData holds only the last event (a resize replaces it); keep the last camera seen, whole or in parts
+    if not relayout:
+        raise PreventUpdate
+    camera, changed = dict(camera or {}), False
+    for key, value in relayout.items():
+        if key == 'scene.camera' and isinstance(value, dict):
+            camera.update(value)
+            changed = True
+        elif key.startswith('scene.camera.'):
+            camera[key[len('scene.camera.'):]] = value
+            changed = True
+    if not changed:
+        raise PreventUpdate
+    return camera
+
+
+# which Interpret view is on screen (section or 3D) is read in the browser at click time, before the export runs
+app.clientside_callback(
+    """
+    function(n_clicks) {
+        if (!n_clicks) { return window.dash_clientside.no_update; }
+        const el = document.getElementById('model_3d');
+        const r = el ? el.getBoundingClientRect() : null;
+        return {n_clicks: n_clicks, export_3d: !!(el && el.offsetParent !== null && r.width > 0 && r.height > 0)};
+    }
+    """,
+    Output('export-request', 'data'),
+    Input('exportViewButton', 'n_clicks'),
+    prevent_initial_call=True,
+)
+
+
+def export_toast(lines, icon='success'):
+    from exports import output_folder
+    children = [html.Div(line) for line in lines]
+    children.append(html.Div(f"in {output_folder()}", style={"fontSize": "0.85rem", "color": "#6c757d"}))
+    return True, html.Div(children), icon
+
+
+@app.callback(
+    Output('export-toast', 'is_open'),
+    Output('export-toast', 'children'),
+    Output('export-toast', 'icon'),
+    Input('export-request', 'data'),
+    State('model-3d-camera', 'data'),
+    running=[(Output('exportViewButton', 'disabled'), True, False)],
+    prevent_initial_call=True,
+)
+def export_view_callback(request, camera):
+    from exports import export_view
+    if not request or sesh.data is None:
+        raise PreventUpdate
+    export_3d = bool(request.get('export_3d')) and sesh.models is not None
+    try:
+        png, kmz, dropped = export_view(export_3d=export_3d, camera=camera if export_3d else None)
+    except Exception as e:
+        print(f'Export failed: {e}')
+        return True, f'Export failed: {e}', 'danger'
+    lines = [f'Saved {os.path.basename(p)}' for p in (png, kmz) if p]
+    if dropped:
+        lines.append("The satellite background couldn't be downloaded, so the map is without it.")
+    return export_toast(lines, 'warning' if dropped else 'success')
+
+
+@app.callback(
+    Output('export-toast', 'is_open', allow_duplicate=True),
+    Output('export-toast', 'children', allow_duplicate=True),
+    Output('export-toast', 'icon', allow_duplicate=True),
+    Input('exportShpButton', 'n_clicks'),
+    running=[(Output('exportShpButton', 'disabled'), True, False)],
+    prevent_initial_call=True,
+)
+def export_shapefile_callback(n_clicks):
+    from exports import export_shapefiles
+    if not n_clicks:
+        raise PreventUpdate
+    if sesh.data is None:
+        return True, "No data loaded to export.", "warning"
+    try:
+        written, skipped = export_shapefiles()
+    except Exception as e:
+        print(f'Shapefile export failed: {e}')
+        return True, f'Shapefile export failed: {e}', 'danger'
+    lines = [f'Saved {os.path.basename(p)}' for p in written] + [f'Not written: {s}' for s in skipped]
+    return export_toast(lines)
+
+
+# ---------------------------------------------------------------- boreholes
+
+@app.callback(
+    Output('borehole-upload-container', 'style'),
+    Input('use-borehole', 'value'),
+)
+def toggle_borehole_upload(use_borehole):
+    return {'display': 'block' if use_borehole else 'none', 'marginTop': '10px'}
+
+
+@app.callback(
+    Output('output-borehole-upload', 'children'),
+    m1.output, mod2.output,
+    Input('upload-borehole', 'contents'),
+    Input('use-borehole', 'value'),
+    State('upload-borehole', 'filename'),
+    prevent_initial_call=True,
+)
+def upload_borehole(contents, use_borehole, filename):
+    import base64, boreholes
+    if ctx.triggered_id == 'use-borehole':
+        if use_borehole or getattr(sesh, 'boreholes', None) is None:
+            raise PreventUpdate
+        sesh.boreholes = None   # unticked: boreholes off
+        message = 'Boreholes removed.'
+    else:
+        if not contents:
+            raise PreventUpdate
+        text = base64.b64decode(contents.split(',')[-1]).decode('utf-8', errors='replace')
+        try:
+            sesh.boreholes = boreholes.read_bor(text)
+        except Exception as e:
+            return html.Div(f'Could not read {filename}: {e}', style={'color': '#b02a37'}), no_update, no_update
+        ids = boreholes.borehole_sites(sesh.boreholes)['bh_id'].tolist()
+        message = f"{len(ids)} borehole(s) loaded from {filename}: {', '.join(map(str, ids[:20]))}{' ...' if len(ids) > 20 else ''}"
+    return (html.Div(message), m1.render() if m1.dataframe is not None else no_update,
+            mod2.render() if mod2.dataframe is not None else no_update)
+
+
+@app.callback(
+    Output('borehole-compare-modal', 'is_open'),
+    Output('borehole-compare-title', 'children'),
+    Output('borehole-compare-graph', 'figure'),
+    Input('map', 'clickData'),
+    Input('model_section', 'clickData'),
+    prevent_initial_call=True,
+)
+def compare_borehole(map_click, section_click):
+    # a click on a borehole (map marker or section column; their customdata is 'BH:<id>') opens the comparison
+    import boreholes
+    click = ctx.triggered[0]['value']
+    if not click or not click.get('points') or getattr(sesh, 'boreholes', None) is None:
+        raise PreventUpdate
+    custom = click['points'][0].get('customdata')
+    custom = custom[0] if isinstance(custom, list) and custom else custom
+    if not (isinstance(custom, str) and custom.startswith('BH:')):
+        raise PreventUpdate
+    bh_id = custom[3:]
+    match = sesh.boreholes['bh_id'].astype(str) == bh_id
+    if not match.any():
+        raise PreventUpdate
+    bh_id = sesh.boreholes.loc[match, 'bh_id'].iloc[0]
+    fig, near = boreholes.comparison_figure(sesh.boreholes, boreholes.rock_colors(sesh.boreholes), bh_id, sesh.models,
+                                            float(mod2.settings.borehole_radius or 100), mod2.settings)
+    title = f'Borehole {bh_id}' + (f' and the nearest TEM model(s): ' + ', '.join(f'site {s} ({d:.0f} m)' for s, d in near) if near
+                                   else f' (no TEM model within {mod2.settings.borehole_radius:g} m)')
+    return True, title, fig
+
+
+@app.callback(
     [Output('output-click', 'children', allow_duplicate=True),
     Output('session-save-complete', 'data', allow_duplicate=True),],
     Input('saveButton', 'n_clicks'),
@@ -528,6 +713,9 @@ def cross_panel_click(model_click, ttem_click, map_click, invert_layout_color, r
 
     if not click_data or 'points' not in click_data:
         raise PreventUpdate
+    custom = click_data['points'][0].get('customdata')
+    if isinstance(custom, str) and custom.startswith('BH:'):
+        raise PreventUpdate   # a borehole: opens the comparison instead (compare_borehole)
     if trigger_id in ('tTEM', 'model_section'):
         # the site nearest to the click (a model cell's x is its centre, not the site's position)
         site_x = getattr(dbdt2 if trigger_id == 'tTEM' else mod2, '_site_buffer_site_x', None)
@@ -639,7 +827,9 @@ def upload_file(contents, filenames, append):
     # each dropped zip is read on its own (one per day, loop size...) and they are merged into one survey; without
     # 'add to the loaded data' this starts a new project, so nothing of the previous data (lines, models) is kept
     if not append or sesh.data is None:
-        sesh = session.Session(save_dir=sesh.save_dir)
+        # boreholes loaded before any data belong to this project; with earlier data, they belonged to that one
+        keep = getattr(sesh, 'boreholes', None) if sesh.data is None else None
+        sesh = session.Session(save_dir=sesh.save_dir, boreholes=keep)
     failed = []
     for name, content in zips:
         try:
@@ -859,9 +1049,12 @@ def handle_url_hash(url_hash, model):
         # drop what the panels still hold from the previous session; the session's own lines go to the map and,
         # as x-axis options, to the sections (they were drawn but could not be picked until a new line was drawn)
         reset_panels()
-        mod1.dataframe = mod2.dataframe = None
+        mod1.dataframe = mod2.dataframe = mod3d.dataframe = None
         options = section_axis_options()
         res[-4], res[-3], res[-2] = options, options, 'site_id'
+        # the session's boreholes: borehole option ticked (19: use-borehole value, 21: its container)
+        res[19] = getattr(sesh, 'boreholes', None) is not None
+        res[21] = {'display': 'block'}
 
         if sesh.data is not None:
             m1.dataframe    = sesh.overview.copy()

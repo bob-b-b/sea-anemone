@@ -308,8 +308,10 @@ class dbdtSounding(Panel):
         # ---- REMOVE LEGEND TITLE ----
         fig.update_layout(legend_title_text=None)
         self.add_axis_menus(fig)
+        # no hover labels (they covered the data); 'none' still sends hover events, unlike 'skip'
+        fig.update_traces(hoverinfo='none', hovertemplate=None)
         return fig
-   
+
 
 class rhoaSounding(dbdtSounding):
 
@@ -955,8 +957,8 @@ class dbdtSection(Panel):
             yaxis_type="log",
             yaxis_range=[self.settings.dbdt_min, self.settings.dbdt_max],
             yaxis_title="dB/dt [V/m²]",
-            # same left/right margins as the model section, so the two sections line up
-            margin={"l": 75, "r": 120, "t": 30, "b": 50, "autoexpand": False},
+            # the right margin grows to fit the legend, so it never covers the last sites
+            margin={"l": 75, "r": 20, "t": 30, "b": 50, "autoexpand": True},
             dragmode='select',
             xaxis=dict(
             showline=True,
@@ -972,14 +974,16 @@ class dbdtSection(Panel):
                 fixedrange=True
             ))
         fig.update_layout(
-            # above the plot, in one row: on the right it covered the last sites when the panel is narrow
-            legend=dict(orientation='h', x=1, y=1, xanchor="right", yanchor="bottom", bgcolor="rgba(255,255,255,0)"),
+            # top right, outside the plot (as in the sounding and apparent resistivity plots)
+            legend=dict(x=1.01, y=1, xanchor="left", yanchor="top", bgcolor="rgba(255,255,255,0)"),
             modebar=dict(add=['lasso'], remove=['zoomIn', 'zoomOut', 'toImage', 'plotly-logomark', 'autoScale', 'resetScale2d'])
         )
         if x_min is not None and x_max is not None:
             fig.update_xaxes(range=[x_min, x_max], autorange=False)
         apply_site_buffer(fig, site_x, self.buffer)
         self.add_axis_menus(fig, x_axis)
+        # no hover labels; hover events still move the map's hover marker
+        fig.update_traces(hoverinfo='none', hovertemplate=None)
         self._site_buffer_static_shapes = site_buffer_static_shapes(fig)
         return fig
 
@@ -1239,6 +1243,10 @@ class Upload(Panel):
                                     multiple=False,
                                     accept='.bor',
                                 ),
+                                html.Small("A .bor file: per borehole BoreholeNo=, XUTM=, YUTM=, Elevation=, UTMZone= (e.g. 32 or "
+                                           "32S) and a table 'Top Bottom LayerDescription RockType'. Boreholes are shown on the "
+                                           "map, in the model section and 3D view; click one to compare it with the nearest TEM models.",
+                                           style={'color': '#6c757d'}),
                                 html.Div(id='output-borehole-upload', style={'marginTop': '6px'}),
                             ],
                             id='borehole-upload-container',
@@ -1246,7 +1254,7 @@ class Upload(Panel):
                         ),
                     ],
                     id='borehole-options-container',
-                    style={'display': 'none'}
+                    style={'display': 'block'}
                 ),
 
 
@@ -1459,6 +1467,10 @@ class HotKeyReminder(Panel):
                     dbc.Button("Enable  [ctrl+e]", id='enableButton'),
                     ]),
                     dbc.Button("Export to Word", id='exportWordButton', style={"display": "none"}),
+                    dbc.Button("🖼️ Export view (.png/.kmz)", id='exportViewButton', color='success', style={"display": "none"}),
+                    dbc.Button("🗺️ Export .shp", id='exportShpButton', color='success', style={"display": "none"}),
+                    html.Div(dbc.Toast(id="export-toast", header="Export", is_open=False, dismissable=True, duration=12000,
+                                       icon="success", style={"position": "fixed", "top": "80px", "right": "20px", "width": 380, "zIndex": 9999})),
                     html.Small(
                         id="export-exclusion-status",
                         children="No sites excluded from Word export.",
@@ -1524,6 +1536,8 @@ class HotKeyReminder(Panel):
                     dbc.Tooltip("In Process, disable selected data for analysis. In Interpret, exclude selected sites only from the Word export.", target='disableButton', placement='top'),
                     dbc.Tooltip("In Process, enable selected data for analysis. In Interpret, include selected sites in the Word export.", target='enableButton', placement='top'),
                     dbc.Tooltip("Download a Word report with the current interpretation, settings, and included model data.", target='exportWordButton', placement='top'),
+                    dbc.Tooltip("Save the map with the model section (or the 3D view, when it is the tab shown) as a picture, and a .kmz for Google Earth, in the working directory.", target='exportViewButton', placement='top'),
+                    dbc.Tooltip("Save sites, drawn profiles and boreholes as shapefiles for QGIS in the working directory.", target='exportShpButton', placement='top'),
                     dbc.Tooltip("Go to the first collected data site.", target='beginning-buffer', placement='top'),
                     dbc.Tooltip("Go to the previous buffer of sites.", target='prev-buffer', placement='top'),
                     dbc.Tooltip("Go to the next buffer of sites.", target='next-buffer', placement='top'),
@@ -1597,6 +1611,8 @@ class HotKeyReminder(Panel):
             Output('buffer-length-label', 'style'),
             Output('exportWordButton', 'style'),
             Output('export-exclusion-status', 'style'),
+            Output('exportViewButton', 'style'),
+            Output('exportShpButton', 'style'),
 
             Input("interpret_layout", "color"),
             prevent_initial_call=True
@@ -1624,6 +1640,8 @@ class HotKeyReminder(Panel):
                 shown,  # buffer-length-label
                 export_hidden,
                 export_hidden,
+                export_hidden,
+                export_hidden,
             )
             return (
                 "Exclude from Word export [ctrl+d]",
@@ -1638,6 +1656,8 @@ class HotKeyReminder(Panel):
                 hidden,  # buffer-progress-text
                 hidden,  # buffer-length-label
                 {"display": "inline-block", "fontSize": "12px"},
+                export_shown,
+                export_shown,
                 export_shown,
             )
 

@@ -332,6 +332,9 @@ class Map(Panel):
     lines = None
     drawing: bool = False  # click-drawing lines (assets/linedraw.js)
     res_panel = None  # panel whose settings.vmin/vmax set the mean-res colour range, so it matches that panel (model section)
+    show_nodata = True      # grey markers for sites without enabled data (off in some report maps)
+    show_boreholes = True
+    grid_buffer_pixel = 4   # how far (in grid cells) the mean-res map reaches around the sites
     
 
     
@@ -340,7 +343,7 @@ class Map(Panel):
         settings = MapSettings(id='map', **kwargs)
         super().__init__(id='map', settings=settings)
         self.dataframe = data
-        self.layer_order=['tif', 'meanres', 'buffer', 'sites', 'nodata', 'highlight', 'lines']
+        self.layer_order=['tif', 'meanres', 'buffer', 'sites', 'nodata', 'highlight', 'boreholes', 'lines']
 
     def render(self):
         if self.dataframe is None: return self.empty_render()
@@ -411,7 +414,7 @@ class Map(Panel):
                 fig.add_trace(trace)
 
         # sites with every gate disabled in Process: nothing left to invert, so they stand out in grey
-        nodata = df_plot[df_plot['gates_used'] == 0] if 'gates_used' in df_plot.columns else df_plot.iloc[0:0]
+        nodata = df_plot[df_plot['gates_used'] == 0] if 'gates_used' in df_plot.columns and self.show_nodata else df_plot.iloc[0:0]
         fig.add_trace(go.Scattermap(
             lat=nodata['latitude'], lon=nodata['longitude'], customdata=[[s] for s in nodata['site_id']],
             mode='markers', name='No enabled data', showlegend=self.settings.legend and len(nodata) > 0,
@@ -437,6 +440,11 @@ class Map(Panel):
             marker=dict(size=max(markersize*1.2, 8), color=self.settings.highlight_color)
         ))
         c_layers.append('highlight')
+
+        if self.show_boreholes and getattr(sesh, 'boreholes', None) is not None and len(sesh.boreholes):
+            import boreholes
+            fig.add_trace(boreholes.map_trace(sesh.boreholes, size=max(markersize, 10)))
+            c_layers.append('boreholes')
 
         if self.lines is not None:
             fig2 = px.line_map(self.lines, lat='latitude', lon='longitude', line_group='line', color='line', zoom=zoom, center=center, color_discrete_sequence=line_colors)
@@ -488,7 +496,7 @@ class Map(Panel):
             if add:
                 reordered_data.append(data_list[i])
                 if i<len(c_layers):
-                    print('need to figure out why this happens?')
+                    # layers not in layer_order (the drawn lines, 'line_00'...) go on top, in drawing order
                     reordered_labels.append(c_layers[i])
 
         fig.data = reordered_data
@@ -679,9 +687,10 @@ class Map(Panel):
         site_ids = np.sort(models['site_id'].unique())
         src = models if {'latitude', 'longitude'} <= set(models.columns) else self.dataframe
         locs = src.groupby('site_id')[['latitude', 'longitude']].first().reindex(site_ids).values
-        if getattr(self, 'grid', None) is not None and np.array_equal(getattr(self, '_grid_locs', None), locs):
+        if (getattr(self, 'grid', None) is not None and np.array_equal(getattr(self, '_grid_locs', None), locs)
+                and self.grid.buffer_pixel == self.grid_buffer_pixel):
             return
-        self.grid = Grid(locs[:, 0], locs[:, 1], buffer_pixel=4)
+        self.grid = Grid(locs[:, 0], locs[:, 1], buffer_pixel=self.grid_buffer_pixel)
         self._grid_locs = locs
         self._grid_sites = site_ids
 

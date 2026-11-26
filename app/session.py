@@ -33,6 +33,8 @@ class Session:
     instrument_names: List[str] = None
     settings: SessionSettings = None
     save_dir: str = None
+    # borehole layers, one row per layer (boreholes.read_bor)
+    boreholes: pd.DataFrame = None
 
     def __post_init__(self):
         self._dmfwr = None
@@ -138,6 +140,9 @@ class Session:
         if other.lines is not None:
             other.lines.to_csv(folder+'lines.csv', index=False)
             other.lines = 'lines.csv'
+        if other.boreholes is not None:
+            other.boreholes.to_csv(folder+'boreholes.csv', index=False)
+            other.boreholes = 'boreholes.csv'
 
         if other.forwards is not None:
             for i in range(len(other.forwards)):
@@ -174,6 +179,8 @@ class Session:
 
         if self.lines is not None and isinstance(self.lines, str):
             self.lines = pd.read_csv(self.save_dir+self.lines)
+        if self.boreholes is not None and isinstance(self.boreholes, str):
+            self.boreholes = pd.read_csv(self.save_dir+self.boreholes, dtype={'bh_id': str})
         self.update_site_table()
 
 
