@@ -450,6 +450,9 @@ class ModelSection(Panel):
             return
         widths = (sec['sites']['right'] - sec['sites']['left']).to_numpy(float)
         width = 0.6 * np.median(widths) if len(widths) else 1.0
+        # wide enough to see and hover where the sites are dense: at least 1.2% of the section
+        span = float(sec['x_edges'][-1] - sec['x_edges'][0]) if len(sec['x_edges']) > 1 else 0.
+        width = max(width, 0.012 * span)
         traces, labels = boreholes.section_traces(sesh.boreholes, boreholes.rock_colors(sesh.boreholes), positions, width, y_axis)
         for trace in traces:
             fig.add_trace(trace)
@@ -480,10 +483,12 @@ class ModelSection(Panel):
         zmin, zmax = colour_range(self.settings)
         fig = go.Figure()
         common = dict(x=sec['x_edges'], y=sec['y_edges'], zmin=zmin, zmax=zmax, colorscale=RESISTIVITY_COLORSCALE,
-                      reversescale=self.settings.reverse_colorscale, zsmooth=False, hoverongaps=False)
+                      reversescale=self.settings.reverse_colorscale, zsmooth=False, hoverongaps=False,
+                      hoverlabel=dict(bgcolor='white', bordercolor='#555', font=dict(color='black')))
         unit = 'mS/m' if self.settings.quantity == 'conductivity' else 'Ω·m'
         value = np.where(np.isfinite(sec['res']), 1000. / sec['res'], np.nan) if self.settings.quantity == 'conductivity' else sec['res']
-        hover = (f"site %{{customdata[0]}}<br>{y_axis}: %{{y:.1f}} m<br>{self.settings.quantity}: %{{customdata[1]:.3g}} {unit}<extra></extra>")
+        hover = (f"<b>Site %{{customdata[0]}}</b><br>{y_axis.capitalize()}: %{{y:.1f}} m<br>"
+                 f"{self.settings.quantity.capitalize()}: %{{customdata[1]:.3g}} {unit}<extra></extra>")
         customdata = np.dstack([np.broadcast_to(sec['site_of_column'][None, :], z.shape), value])
         if self.settings.doi:
             above = np.where(sec['below_doi'], np.nan, z)
@@ -531,9 +536,12 @@ class ModelSection(Panel):
             xaxis_title=axis_title(x_axis)+' ▾', yaxis_title=axis_title(y_axis)+' ▾',
             xaxis=dict(title_standoff=4, showline=True, mirror=True), yaxis=dict(showline=True, mirror=True),
             # the colour bar sits under the x axis title (see section_colorbar)
-            margin=dict(l=75, r=200, t=10, b=105, autoexpand=False),
+            margin=dict(l=75, r=200, t=32 if any(a.text and a.text.startswith('<b>') for a in fig.layout.annotations) else 10,
+                        b=105, autoexpand=False),   # room above for the borehole names
             legend=dict(x=1.05, y=0.2, xanchor='left', yanchor='top', bgcolor='rgba(255,255,255,0.8)'),
-            hovermode='x',
+            # only what is under the pointer gets a label: the model cell (site, depth, value), a borehole layer, or
+            # the misfit line when close to it ('x' gave every trace at that x a label, crowding out the model)
+            hovermode='closest', hoverdistance=8, barmode='overlay',
             # keeps the user's zoom when the section is redrawn for something else (mean-res depth on the map,
             # colours...); a new buffer window or axis still sets the range
             uirevision=f'{x_axis}-{y_axis}-{"window" if self.buffer_zoom() else "all"}',

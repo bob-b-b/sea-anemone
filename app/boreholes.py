@@ -171,15 +171,10 @@ def section_traces(boreholes, colors, positions, width, y_axis):
         for _, layer in layers.iterrows():
             y0, y1 = (layer['top'], layer['bottom']) if y_axis == 'depth' else (surface - layer['top'], surface - layer['bottom'])
             color = colors.get(layer['description'], 'lightgrey')
-            # the box itself is only drawn (as in the earlier version): a hover on a fill comes without a position
-            # or customdata, and its label takes the black outline's colour
-            traces.append(go.Scatter(
-                x=[x - width / 2, x + width / 2, x + width / 2, x - width / 2, x - width / 2],
-                y=[y0, y0, y1, y1, y0], mode='lines', fill='toself', fillcolor=color,
-                line=dict(color='black', width=0.8), showlegend=False, name=f'BH {bh_id}', hoverinfo='skip'))
-            # hover and click: an invisible marker in the middle of the layer
-            traces.append(go.Scatter(
-                x=[x], y=[(y0 + y1) / 2], mode='markers', marker=dict(size=26, color='rgba(0,0,0,0)'),
+            # a bar per layer: its whole box answers hover and click (with the layer's own text and 'BH:<id>'), and
+            # only while the pointer is inside it (the figure needs barmode 'overlay', so bars at one x don't shift)
+            traces.append(go.Bar(
+                x=[x], y=[abs(y1 - y0)], base=[min(y0, y1)], width=[width], marker=dict(color=color, line=dict(color='black', width=0.8)),
                 showlegend=False, name=str(layer['description']), customdata=[f'BH:{bh_id}'],
                 hoverlabel=dict(bgcolor='white', bordercolor=color, font=dict(color='black')),
                 hovertemplate=(f"<b>BH: {bh_id}</b><br>{layer['description']}<br>"
