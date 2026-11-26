@@ -1,3 +1,21 @@
+/* map scale bar (assets/map_tools.js) */
+.anemone-scale-bar {
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    z-index: 2;
+    height: 18px;
+    border: 2px solid #222;
+    border-top: none;
+    background: rgba(255, 255, 255, 0.75);
+    font: 11px Arial, sans-serif;
+    line-height: 16px;
+    text-align: center;
+    color: #222;
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
 /* #clickable-paragraph:hover {
     color: blue; /* Change text color on hover */
     text-decoration: underline; /* Add underline to mimic hyperlink */

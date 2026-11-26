@@ -524,12 +524,13 @@ def cross_panel_click(model_click, ttem_click, map_click, invert_layout_color, r
 
     if not click_data or 'points' not in click_data:
         raise PreventUpdate
-    if trigger_id == 'tTEM':
-        x_value = click_data['points'][0]['x']
-        site_id = dbdt2.dataframe.query(f'{dbdt2.settings.x_axis} == @x_value')['site_id'].iloc[0]
-    elif trigger_id == 'model_section':
-        x_value = click_data['points'][0]['x']
-        site_id = mod2.dataframe.query(f'{mod2.settings.x_axis} == @x_value')['site_id'].iloc[0]
+    if trigger_id in ('tTEM', 'model_section'):
+        # the site nearest to the click (a model cell's x is its centre, not the site's position)
+        site_x = getattr(dbdt2 if trigger_id == 'tTEM' else mod2, '_site_buffer_site_x', None)
+        x_value = click_data['points'][0].get('x')
+        if site_x is None or len(site_x) == 0 or x_value is None:
+            raise PreventUpdate
+        site_id = (site_x.astype(float) - float(x_value)).abs().idxmin()
     elif trigger_id == 'map':
         if m1._layers[click_data['points'][0]['curveNumber']] in ('buffer', 'sites', 'nodata', 'highlight'):
             x_value,y_value = click_data['points'][0]['lon'],click_data['points'][0]['lat']
@@ -701,13 +702,17 @@ def sync_radius(radius):
     m1.output,
     Input({'type': f'settings-{mod2.id}', 'key': 'vmin'}, 'value'),
     Input({'type': f'settings-{mod2.id}', 'key': 'vmax'}, 'value'),
+    Input({'type': f'settings-{mod2.id}', 'key': 'quantity'}, 'value'),
+    Input({'type': f'settings-{mod2.id}', 'key': 'reverse_colorscale'}, 'value'),
     prevent_initial_call=True
 )
-def sync_mean_res_range(vmin, vmax):
-    # the mean-res map uses the model section's colour range (m1.res_panel); set it here too, as this may run before mod2's own settings callback
-    if m1.settings.plot_by != 'mean-res':
+def sync_mean_res_range(vmin, vmax, quantity, reverse):
+    # the mean-res map uses the model section's colours (m1.res_panel); set them here too, as this may run before mod2's own settings callback
+    if m1.settings.plot_by != 'mean-res' or vmin in (None, '') or vmax in (None, ''):
         raise PreventUpdate
     mod2.settings.vmin, mod2.settings.vmax = float(vmin), float(vmax)
+    mod2.settings.quantity = quantity
+    mod2.settings.reverse_colorscale = reverse is True or reverse == 'true'
     return m1.render()
 
 
@@ -764,7 +769,7 @@ def update_layout(model,
         return layouts.review, *colors.values()
 
     elif button_id == "interpret_layout":
-        m1.settings.legend=True
+        # the legend follows the map settings (it was forced on here)
         m1.settings.dragmode='pan'
         return layouts.interpret, *colors.values()
 

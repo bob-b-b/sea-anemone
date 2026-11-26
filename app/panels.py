@@ -1305,8 +1305,9 @@ class TableOverview(Panel):
         return html.Div([
             dcc.Tabs(
                 id='table-overview-source',
-                value='input',
+                value='sites',
                 children=[
+                    dcc.Tab(label='Sites', value='sites'),
                     dcc.Tab(label='Input measurements', value='input'),
                     dcc.Tab(label='Inversion results', value='models'),
                 ],
@@ -1348,17 +1349,27 @@ class TableOverview(Panel):
         def update_table_overview(source, *_):
             from __main__ import sesh
 
-            dataframe = sesh.data if source == 'input' else sesh.models
+            if source == 'sites':
+                dataframe = sesh.overview if sesh.data is not None else None
+            else:
+                dataframe = sesh.data if source == 'input' else sesh.models
             if dataframe is None or dataframe.empty:
-                status = (
-                    'No input measurements have been loaded.'
-                    if source == 'input'
-                    else 'No inversion/model results are available yet.'
-                )
+                status = {
+                    'sites': 'No data have been loaded.',
+                    'input': 'No input measurements have been loaded.',
+                    'models': 'No inversion/model results are available yet.',
+                }[source]
                 return [], [], status
 
+            # internal per-line columns out; rounded floats; NA/NaN as empty cells (pd.NA in the nullable manual flags
+            # can't be sent to the browser, which left the table empty)
+            dataframe = dataframe[[c for c in dataframe.columns if not str(c).startswith('_')]].copy()
+            for column in dataframe.columns:
+                if pd.api.types.is_float_dtype(dataframe[column]):
+                    dataframe[column] = dataframe[column].round(4)
+            dataframe = dataframe.astype(object).where(dataframe.notna(), None)
             columns = [{'name': str(column), 'id': str(column)} for column in dataframe.columns]
-            return dataframe.to_dict('records'), columns, ''
+            return dataframe.to_dict('records'), columns, f'{len(dataframe)} rows'
    
     
 import dash_bootstrap_components as dbc

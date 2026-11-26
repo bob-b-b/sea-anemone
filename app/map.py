@@ -7,6 +7,7 @@ from dash import dash_table, ctx, no_update, Patch, ClientsideFunction
 import numpy as np
 from nosj import nosj
 import utm
+import pandas as pd
 from pandas import DataFrame, concat
 from session import clean_table
 
@@ -195,7 +196,14 @@ class Profile:
 
 
 class Grid:
-    def __init__(self, lat, lon, pixel_size=25., buffer_pixel=4):
+    """
+    Square pixels around the sites for the mean-res map, coloured by inverse-distance weighting of the nearest sites.
+    The pixel size follows the site spacing (median distance to the nearest site), so large surveys with soundings
+    far apart get a map that reaches beyond the site markers instead of a speck under each of them.
+    """
+    max_pixels = 60000
+
+    def __init__(self, lat, lon, pixel_size=None, buffer_pixel=4):
         self.lat = lat
         self.lon = lon
         utm_x, utm_y, zone, letter = utm.from_latlon(lat.mean(), lon.mean())
@@ -211,75 +219,71 @@ class Grid:
         from scipy.spatial import cKDTree
 
         kdtree = cKDTree(self.points_xy)
-        nn_dists, _ = kdtree.query(self.points_xy, k=2)
-        self.pixel_size = self.pixel_size
-
-        # 2. Compute bounding box with margin for 4 pixels
+        n_points = len(self.points_xy)
+        if self.pixel_size is None:
+            if n_points > 1:
+                nn = kdtree.query(self.points_xy, k=2)[0][:, 1]
+                spacing = np.median(nn[nn > 0]) if (nn > 0).any() else 25.
+            else:
+                spacing = 25.
+            self.pixel_size = float(np.clip(spacing, 5., 2000.))
         margin = self.buffer_pixel * self.pixel_size
         xmin, ymin = self.points_xy.min(axis=0) - margin
         xmax, ymax = self.points_xy.max(axis=0) + margin
+        # never more than max_pixels pixels around the sites (each is a polygon sent to the browser)
+        while True:
+            x_centers = np.arange(xmin, xmax + self.pixel_size, self.pixel_size)
+            y_centers = np.arange(ymin, ymax + self.pixel_size, self.pixel_size)
+            xx, yy = np.meshgrid(x_centers, y_centers)
+            pixel_centers = np.column_stack([xx.ravel(), yy.ravel()])
+            mesh_points = pixel_centers[kdtree.query(pixel_centers, k=1)[0] <= margin]
+            if len(mesh_points) <= self.max_pixels:
+                break
+            self.pixel_size *= np.sqrt(len(mesh_points) / self.max_pixels) * 1.05
+            margin = self.buffer_pixel * self.pixel_size
 
-        # 3. Generate grid of pixel centers
-        nx = int(np.ceil((xmax - xmin) / self.pixel_size)) + 1
-        ny = int(np.ceil((ymax - ymin) / self.pixel_size)) + 1
-        x_centers = np.linspace(xmin, xmax, nx)
-        y_centers = np.linspace(ymin, ymax, ny)
-        xx, yy = np.meshgrid(x_centers, y_centers)
-        pixel_centers = np.column_stack([xx.ravel(), yy.ravel()])
-
-
-        dists, _ = kdtree.query(pixel_centers, k=1)
-        mask = dists <= margin
-        covered_pixels = pixel_centers[mask]
-        mesh_points = covered_pixels
-
-        coordinates_x = mesh_points[:, 0][:, None] + np.array([-1,  1, 1, -1, -1])[None,:]*self.pixel_size/2.
-        coordinates_y = mesh_points[:, 1][:, None] + np.array([-1, -1, 1,  1, -1])[None,:]*self.pixel_size/2.
-
+        corners_x = mesh_points[:, 0][:, None] + np.array([-1,  1, 1, -1, -1])[None, :] * self.pixel_size / 2.
+        corners_y = mesh_points[:, 1][:, None] + np.array([-1, -1, 1,  1, -1])[None, :] * self.pixel_size / 2.
         clat, clon = utm.to_latlon(mesh_points[:, 0], mesh_points[:, 1], self.zone, self.letter)
         self.mesh_points = np.column_stack([clon, clat])
+        corners_lat, corners_lon = utm.to_latlon(corners_x, corners_y, self.zone, self.letter)
 
-        coordinates_lat, coordinates_lon = utm.to_latlon(coordinates_x, coordinates_y, self.zone, self.letter)
+        # k can't exceed the number of sites; a list k keeps the result 2D even for one site
+        k = min(6, n_points)
+        self.mesh_dists, self.mesh_idxs = kdtree.query(mesh_points, k=list(range(1, k + 1)))
 
-        tree = cKDTree(self.points_xy)
-        self.mesh_dists, self.mesh_idxs = tree.query(mesh_points, k=6)
-
-        features = []
-        ids = []
-
-        for i, (cx, cy) in enumerate(mesh_points):
-            coords = [(x,y) for x,y in zip(coordinates_lon[i], coordinates_lat[i])]
-            cell_id = str(i)
-            ids.append(cell_id)
-            features.append({
-                "type": "Feature",
-                "id": cell_id,
-                "geometry": {
-                    "type": "Polygon",
-                    "coordinates": [coords]
-                }
-            })
-        self.geojson = {"type": "FeatureCollection", "features": features}
-        self.ids = ids
-        print('n_pixels:', len(self.mesh_points))
+        self.ids = [str(i) for i in range(len(mesh_points))]
+        self.geojson = {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "id": cell_id,
+             "geometry": {"type": "Polygon", "coordinates": [list(zip(corners_lon[i], corners_lat[i]))]}}
+            for i, cell_id in enumerate(self.ids)]}
+        print('n_pixels:', len(self.mesh_points), ' pixel size: %.0f m' % self.pixel_size)
 
     def grid_values(self, z_data):
-        weight = 1./self.mesh_dists
-        weight /= weight.sum(axis=1, keepdims=True)
-        z_mesh = weight[:, 0] * z_data[self.mesh_idxs[:, 0]]
-        for i in range(1, self.mesh_idxs.shape[1]):
-            z_mesh += weight[:, i] * z_data[self.mesh_idxs[:, i]]
+        """
+        Inverse-distance blend of each pixel's nearest sites, skipping sites without a value (NaN: the interval is
+        below that site's DOI or model). A pixel is only coloured if its nearest site has a value, so around a site
+        whose DOI is too shallow the map shows the background rather than its neighbours' values.
+        """
+        z_data = np.asarray(z_data, dtype=float)
+        values = z_data[self.mesh_idxs]
+        has_value = np.isfinite(values)
+        weight = np.where(has_value, 1. / np.maximum(self.mesh_dists, 1e-6), 0.)
+        with np.errstate(invalid='ignore', divide='ignore'):
+            z_mesh = (weight * np.where(has_value, values, 0.)).sum(axis=1) / weight.sum(axis=1)
+        z_mesh[~has_value[:, 0]] = np.nan
         return z_mesh
-    
+
     def graph_object(self, z_data, **kwargs):
         z_mesh = self.grid_values(z_data)
         opacity = kwargs.pop('opacity', 1)
-        title = kwargs.pop('colorbar_title', 'mean res, log\u2081\u2080(\u03a9\u00b7m) \u25be')
+        title = kwargs.pop('colorbar_title', 'mean res ▾')
+        ticks = kwargs.pop('colorbar_ticks', {})
         return go.Choroplethmap(
             geojson=self.geojson,
             locations=self.ids,
             z=z_mesh,
-            showlegend=True,
+            showlegend=False,
             marker=dict(opacity=opacity, line=dict(width=0, color=None)),
             showscale=True,
             hoverinfo="skip",
@@ -293,7 +297,9 @@ class Grid:
                 yanchor="top",
                 len=0.75,
                 thickness=10,
-                title=dict(text=title, side="bottom")
+                tickangle=0,
+                title=dict(text=title, side="bottom"),
+                **ticks,
             ),
             **kwargs
         )
@@ -310,8 +316,12 @@ class MapSettings(PanelSettings):
     dragmode: str='select'
     view: dict = None
     markersize: int=14
+    # site markers while the mean resistivity map is shown: small, so they don't cover it
+    meanres_markersize: int=4
     line_width: int=3
     legend: bool = False
+    # misfit/DOI/date colours (the mean resistivity map follows the model section's colour settings)
+    reverse_colorscale: bool = False
     mean_res: str = '0-5'
 
 
@@ -348,33 +358,38 @@ class Map(Panel):
             zoom = float(np.clip(np.log2(360./span) - 1.5, 1, 18))
 
         c_layers = []
+        from __main__ import sesh
+        show_mean_res = self.settings.plot_by == 'mean-res' and sesh.models is not None
+        markersize = self.settings.meanres_markersize if show_mean_res else self.settings.markersize
 
         if self.settings.plot_by in self.dataframe.columns:
 
-            fig = px.scatter_map(df_plot, lat="latitude", lon="longitude", zoom=zoom, center=center, 
-                                 color=self.settings.plot_by, color_continuous_scale='turbo',
+            fig = px.scatter_map(df_plot, lat="latitude", lon="longitude", zoom=zoom, center=center,
+                                 color=self.settings.plot_by,
+                                 color_continuous_scale='turbo_r' if self.settings.reverse_colorscale else 'turbo',
                                  custom_data='site_id'
                                  )
-            fig.update_traces(marker=dict(size=self.settings.markersize), name='sites')
+            fig.update_traces(marker=dict(size=markersize), name='sites')
             fig.update_layout(
                 coloraxis_colorbar=dict(
-                    orientation="h", 
+                    orientation="h",
                     y=-0.01,
-                    x=0.5,          
+                    x=0.5,
                     xanchor="center",
                     yanchor="top",
                     len=0.75,
                     thickness = 10,
                     title=dict(
-                text=self.settings.plot_by+' ▾',
+                text=axis_title(self.settings.plot_by)+' ▾',
                 side="bottom"))
             )
+            if self.settings.plot_by == 'date':   # 20251105, not 20.25105M
+                fig.update_layout(coloraxis_colorbar_tickformat='d')
             c_layers.append('sites')
         else:
             fig = px.scatter_map(df_plot, lat="latitude", lon="longitude", custom_data='site_id',
                                  zoom=zoom, center=center, color_discrete_sequence=[self.settings.color])
-            fig.update_traces(marker=dict(size=self.settings.markersize), name='sites',
-                              showlegend=(self.settings.plot_by == 'mean-res'))
+            fig.update_traces(marker=dict(size=markersize), name='Sites')
             c_layers.append('sites')
 
         if self.buffer is not None:
@@ -388,7 +403,7 @@ class Map(Panel):
             )
             c_layers.append('buffer')
             buffer_trace.update_traces(
-                marker=dict(size=self.settings.markersize*1.2, color=self.settings.buffer_color),
+                marker=dict(size=markersize*1.2, color=self.settings.buffer_color),
                 name="Buffer window"
             )
 
@@ -400,7 +415,7 @@ class Map(Panel):
         fig.add_trace(go.Scattermap(
             lat=nodata['latitude'], lon=nodata['longitude'], customdata=[[s] for s in nodata['site_id']],
             mode='markers', name='No enabled data', showlegend=self.settings.legend and len(nodata) > 0,
-            marker=dict(size=self.settings.markersize, color='#9e9e9e'),
+            marker=dict(size=markersize, color='#9e9e9e'),
             hovertemplate='site %{customdata[0]}: no enabled data<extra></extra>'))
         c_layers.append('nodata')
 
@@ -419,7 +434,7 @@ class Map(Panel):
             lat=highlighted_sites['latitude'], lon=highlighted_sites['longitude'],
             customdata=[[s] for s in highlighted_sites['site_id']], mode='markers', name='Selected',
             showlegend=False, hovertemplate='site %{customdata[0]}<extra></extra>',
-            marker=dict(size=self.settings.markersize*1.2, color=self.settings.highlight_color)
+            marker=dict(size=max(markersize*1.2, 8), color=self.settings.highlight_color)
         ))
         c_layers.append('highlight')
 
@@ -437,19 +452,21 @@ class Map(Panel):
                           modebar=dict(remove=['zoomIn', 'zoomOut', 'lasso', 'toImage', 'plotly-logomark']),
                           dragmode='pan' if self.settings.dragmode == 'drawline' else self.settings.dragmode)
         
-        from __main__ import sesh
-        if self.settings.plot_by == 'mean-res' and sesh.models is not None:
+        if show_mean_res:
+            from model import colour_range, colour_ticks, colour_title, section_values
             self.make_grid(sesh.models)
             kind, top, bot = parse_mean_res(self.settings.mean_res)
-            if kind == 'elevation':
-                res_grid = np.log10(elevation_mean_res(sesh.models, top, bot))
-                interval = f'{top:g} to {bot:g} m elev.'
-            else:
-                res_grid = np.log10(rediscretize(sesh.models, np.array([top, bot])))
-                interval = f'{top:g}-{bot:g} m depth'
-            zmin, zmax = (0, 2) if self.res_panel is None else np.log10([self.res_panel.settings.vmin, self.res_panel.settings.vmax])
-            fig.add_trace(self.grid.graph_object(res_grid, zmin=zmin, zmax=zmax, colorscale='Turbo', name='Mean Res',
-                                                 colorbar_title=f'mean res {interval}, log\u2081\u2080(\u03a9\u00b7m) \u25be'))
+            interval = f'{top:g} to {bot:g} m elev.' if kind == 'elevation' else f'{top:g}-{bot:g} m depth'
+            # blank below each site's DOI; same colours (range, conductivity, reversal) as the model section
+            values = mean_res(sesh.models, kind, top, bot).reindex(self._grid_sites).to_numpy()
+            colours = self.res_panel.settings if self.res_panel is not None else None
+            quantity = getattr(colours, 'quantity', 'resistivity')
+            zmin, zmax = colour_range(colours) if colours is not None else (0, 2)
+            fig.add_trace(self.grid.graph_object(
+                section_values(values, quantity), zmin=zmin, zmax=zmax, colorscale='Turbo', name='Mean Res',
+                reversescale=bool(getattr(colours, 'reverse_colorscale', False)),
+                colorbar_ticks=colour_ticks(zmin, zmax),
+                colorbar_title=f'mean {quantity} {interval}: {colour_title(colours) if colours is not None else ""} \u25be'))
         else:
             # plotly.js keeps a trace's map layers where they were first created, so the mean-res layer must exist
             # (empty) from the first render, otherwise switching to mean-res later draws it on top of the sites
@@ -495,14 +512,14 @@ class Map(Panel):
             seen[key] = seen.get(key, -1) + 1
             trace.uid = key if seen[key] == 0 else f'{key}-{seen[key]}'
 
-        if self.settings.legend:
-            fig.update_layout(showlegend=True,
-                legend=dict(x=0.01, y=0.99,
-                    xanchor="left",yanchor="top",
-                    bgcolor="rgba(255,255,255,0.5)",  # semi-transparent background
-                    bordercolor="black",borderwidth=1,
-                )
+        # only the legend from the map settings: plotly's own (shown whenever there are several traces) is off
+        fig.update_layout(showlegend=bool(self.settings.legend),
+            legend=dict(x=0.01, y=0.99,
+                xanchor="left",yanchor="top",
+                bgcolor="rgba(255,255,255,0.5)",  # semi-transparent background
+                bordercolor="black",borderwidth=1,
             )
+        )
 
         # clicking the colour bar title picks what the sites are coloured by (assets/axismenu.js); without a colour bar, an annotation stands in
         plot_by = [o for o in self.settings.schema['properties']['plot_by']['enum']
@@ -630,14 +647,20 @@ class Map(Panel):
         from __main__ import sesh
         models = sesh.models
         if y_axis != 'elevation' or models is None or 'elevation' not in models.columns:
-            return [{'label': f'{i} m', 'value': i} for i in DEPTH_INTERVALS]
-        surface = models.groupby('site_id')['elevation'].first()
-        top = surface.max()
-        deepest = (surface - models.groupby('site_id')['bottom_depth'].max()).min()
-        # about 25 slices, in round steps
-        step = min([1, 2, 5, 10, 20, 25, 50, 100, 200, 500], key=lambda st: abs((top - deepest) / 25 - st))
-        edges = np.arange(np.ceil(top / step) * step, np.floor(deepest / step) * step - step / 2, -step)
-        return [{'label': f'{a:g} to {b:g} m', 'value': f'elev {a:g} {b:g}'} for a, b in zip(edges[:-1], edges[1:])]
+            options = [{'label': f'{i} m', 'value': i} for i in DEPTH_INTERVALS]
+        else:
+            surface = models.groupby('site_id')['elevation'].first()
+            top = surface.max()
+            deepest = (surface - models.groupby('site_id')['bottom_depth'].max()).min()
+            # about 25 slices, in round steps
+            step = min([1, 2, 5, 10, 20, 25, 50, 100, 200, 500], key=lambda st: abs((top - deepest) / 25 - st))
+            edges = np.arange(np.ceil(top / step) * step, np.floor(deepest / step) * step - step / 2, -step)
+            options = [{'label': f'{a:g} to {b:g} m', 'value': f'elev {a:g} {b:g}'} for a, b in zip(edges[:-1], edges[1:])]
+        if models is None:
+            return options
+        # only intervals with a value above the DOI at some site: the others would be an empty map
+        available = [o for o in options if mean_res(models, *parse_mean_res(o['value'])).notna().any()]
+        return available or options
 
     def convert_mean_res(self, value, options):
         """the option nearest to interval `value`; switching between depth and elevation goes via the median ground elevation"""
@@ -652,14 +675,15 @@ class Map(Panel):
         return min(values, key=lambda v: abs(sum(parse_mean_res(v)[1:]) / 2 - centre))
 
     def make_grid(self, models):
-        # grid points must be the model sites in rediscretize's row order (sorted site_id), so the gridded values line up
+        # grid points are the model sites in sorted site_id order (self._grid_sites), as mean_res returns them
         site_ids = np.sort(models['site_id'].unique())
         src = models if {'latitude', 'longitude'} <= set(models.columns) else self.dataframe
         locs = src.groupby('site_id')[['latitude', 'longitude']].first().reindex(site_ids).values
         if getattr(self, 'grid', None) is not None and np.array_equal(getattr(self, '_grid_locs', None), locs):
             return
-        self.grid = Grid(locs[:, 0], locs[:, 1], pixel_size=25., buffer_pixel=4)
+        self.grid = Grid(locs[:, 0], locs[:, 1], buffer_pixel=4)
         self._grid_locs = locs
+        self._grid_sites = site_ids
 
     def add_callbacks(self, app):
         super().add_callbacks(app)
@@ -826,59 +850,26 @@ class Map(Panel):
             return result
         
 
-def rediscretize_matrix(z_old, z_new):
-    """this function rediscretizes values onto a new grid. if an interval on the new discretization spans several layers, the resulting average will be thickness averaged."""
-    if type(z_old) is tuple:
-        z_old1,z_old2 = z_old
-    elif isinstance(z_old, np.ndarray):
-        z_old1 = np.insert(z_old, 0,0)[:-1]
-        z_old2 = z_old*1
-
-    if type(z_new) is tuple:
-        z_new1,z_new2 = z_new
-    elif isinstance(z_new, np.ndarray):
-        z_new1 = np.insert(z_new, 0,0)[:-1]
-        z_new2 = z_new*1
-
-    zo1,zn1 = np.meshgrid(z_old1, z_new1, indexing='ij')
-    zo2,zn2 = np.meshgrid(z_old2, z_new2, indexing='ij')
-
-    ov1 = np.max(np.stack([zo1,zn1]), axis=0)
-    ov2 = np.min(np.stack([zo2,zn2]), axis=0)
-    ov = ov2-ov1
-    ov[ov<0] = 0
-
-    if z_new2[-1] > z_old2[-1]:
-        ov[-1, -1] = 1.
-    
-    ov /= ov.sum(0, keepdims=True)
-    
-    return ov
-
-def elevation_mean_res(model_df, top, bot):
-    """thickness-weighted mean resistivity of each site's model between elevations top and bot (rows in sorted site_id
-    order, like rediscretize); NaN where the slice is above ground or below the model"""
-    res = model_df.pivot_table('resistivity', 'site_id', 'center_depth')
-    layers = model_df.groupby('center_depth')[['top_depth', 'bottom_depth']].first().reindex(res.columns)
-    surface = model_df.groupby('site_id')['elevation'].first().reindex(res.index).values[:, None]
-    z1 = np.clip(surface - top, 0, None)  # depth of the slice at each site
-    z2 = np.clip(surface - bot, 0, None)
-    overlap = np.clip(np.minimum(layers['bottom_depth'].values[None, :], z2) - np.maximum(layers['top_depth'].values[None, :], z1), 0, None)
-    thickness = overlap.sum(1)
+def mean_res(model_df, kind, top, bot, clip_doi=True):
+    """
+    Thickness-weighted mean resistivity of each site's model in a depth interval (kind 'depth': top/bot in m below
+    ground) or elevation slice (kind 'elevation': top/bot elevations), computed per site from its own layer
+    boundaries (sites of other instruments have other layers). With clip_doi only the part of the model above the
+    site's DOI counts, so an interval starting below the DOI is NaN (blank on the map) and one straddling it uses
+    the resolved part only. NaN too where the interval is above ground or below the model.
+    Returns a Series indexed by site_id (sorted).
+    """
+    if kind == 'elevation':
+        surface = model_df['elevation'].to_numpy(float)
+        z1, z2 = np.clip(surface - top, 0, None), np.clip(surface - bot, 0, None)
+    else:
+        z1, z2 = float(top), float(bot)
+    layer_bottom = model_df['bottom_depth'].to_numpy(float)
+    if clip_doi and 'doi' in model_df.columns:
+        doi = model_df['doi'].to_numpy(float)
+        layer_bottom = np.where(np.isfinite(doi), np.minimum(layer_bottom, doi), layer_bottom)
+    overlap = np.clip(np.minimum(layer_bottom, z2) - np.maximum(model_df['top_depth'].to_numpy(float), z1), 0, None)
+    sums = pd.DataFrame({'site_id': model_df['site_id'].to_numpy(), 'overlap': overlap,
+                         'weighted': overlap * model_df['resistivity'].to_numpy(float)}).groupby('site_id').sum()
     with np.errstate(invalid='ignore', divide='ignore'):
-        return np.where(thickness > 0, np.nansum(res.values * overlap, 1) / thickness, np.nan)
-
-
-def rediscretize(model_df, z_new):
-    d_top = model_df['top_depth'].unique()
-    d_bot = model_df['bottom_depth'].unique()
-    res_grid = model_df.pivot_table('resistivity', 'site_id', 'center_depth').values
-    # print(res_grid.shape)
-    # model_df=model_df[model_df.site_id.isin(res_grid.index)]
-    z_old = np.unique(np.concatenate((d_top[1:],d_bot)))
-    z_old.sort()
-    redisc_mat = np.nan_to_num(rediscretize_matrix(z_old, z_new))
-
-    if len(z_new)==2:
-        redisc_mat = redisc_mat[:, 1:].squeeze()
-    return res_grid @ redisc_mat
+        return (sums['weighted'] / sums['overlap'].replace(0, np.nan)).sort_index()

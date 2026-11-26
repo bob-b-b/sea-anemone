@@ -2,6 +2,146 @@ from basepanel import *
 import numpy as np
 import pandas as pd
 
+
+def colour_range(settings):
+    """(zmin, zmax) in log10 units of what is shown; vmin/vmax are always resistivities [Ω·m]"""
+    vmin, vmax = max(float(settings.vmin), 1e-6), max(float(settings.vmax), 1e-6)
+    if vmax <= vmin:
+        vmax = vmin * 10
+    if getattr(settings, 'quantity', 'resistivity') == 'conductivity':
+        return np.log10(1000. / vmax), np.log10(1000. / vmin)
+    return np.log10(vmin), np.log10(vmax)
+
+
+def section_values(res, quantity):
+    """log10 of the resistivity [Ω·m], or of the conductivity [mS/m]"""
+    with np.errstate(divide='ignore', invalid='ignore'):
+        return np.log10(1000. / res) if quantity == 'conductivity' else np.log10(res)
+
+
+def colour_ticks(zmin, zmax):
+    """colour bar ticks at round values (1, 2, 5 per decade) labelled with the values themselves, not their log10"""
+    lo, hi = int(np.floor(zmin)), int(np.ceil(zmax))
+    in_range = lambda mults: [m * 10. ** d for d in range(lo, hi + 1) for m in mults
+                              if zmin - 1e-9 <= np.log10(m * 10. ** d) <= zmax + 1e-9]
+    values = in_range((1, 2, 5))
+    if len(values) > 7:   # wider ranges: fewer labels, so they stay readable
+        values = in_range((1, 3))
+    if len(values) > 7:
+        values = in_range((1,))
+    if len(values) < 2:
+        values = [10 ** zmin, 10 ** zmax]
+    return dict(tickmode='array', tickvals=[np.log10(v) for v in values], ticktext=[f'{v:g}' for v in values])
+
+
+def colour_title(settings):
+    return axis_title('conductivity' if getattr(settings, 'quantity', 'resistivity') == 'conductivity' else 'resistivity')
+
+
+def section_colorbar(settings):
+    """horizontal colour bar under the section's x axis (the figure keeps a fixed bottom margin for it)"""
+    zmin, zmax = colour_range(settings)
+    return dict(orientation='h', yref='container', y=0.01, yanchor='bottom', x=0.5, xanchor='center', len=0.5,
+                thickness=10, tickangle=0, title=dict(text=colour_title(settings), side='right'), **colour_ticks(zmin, zmax))
+
+
+def misfit_by_site(models, site_table=None):
+    """each site's misfit as on the map (site table: enabled gates only), else as stored with the models"""
+    if site_table is not None and 'misfit' in site_table.columns:
+        return site_table.set_index('site_id')['misfit']
+    return models.groupby('site_id')['misfit'].first()
+
+
+def section_grid(df, x_axis, y_axis, bars=True, doi=True, max_rows=600):
+    """
+    Everything a model section needs, cell by cell:
+      sites       per site (sorted along x): x, elevation, doi (depth), doi_y (in y units), left/right column edge
+      x_edges     heatmap column edges: one column per site (bars: at most a site spacing wide), NaN columns in gaps
+      y_edges     heatmap row edges, ascending: depth mode the layer boundaries and DOIs of all sites (exact),
+                  elevation mode a regular grid
+      res         (rows, columns) resistivity of each cell; NaN above ground, below the model and in gaps
+      below_doi   (rows, columns) cell centre deeper than its site's DOI
+      site_of_column, step_x/step_y (DOI line), y_range (depth increasing downwards / elevation upwards)
+    Layer boundaries are taken per site, so sites with other discretisations (other instruments) are drawn right.
+    """
+    sites = df.groupby('site_id').agg(x=(x_axis, 'first'), elevation=('elevation', 'first'), doi=('doi', 'first'))
+    sites = sites[np.isfinite(sites['x'].astype(float))].sort_values('x', kind='stable')
+    layers = df.sort_values(['site_id', 'top_depth']).groupby('site_id')
+    bottoms = {s: g['bottom_depth'].to_numpy(float) for s, g in layers}
+    tops = {s: g['top_depth'].to_numpy(float) for s, g in layers}
+    rho = {s: g['resistivity'].to_numpy(float) for s, g in layers}
+    model_bottom = pd.Series({s: b.max() for s, b in bottoms.items()}).reindex(sites.index)
+    sites['doi'] = sites['doi'].astype(float).where(np.isfinite(sites['doi'].astype(float)), model_bottom).clip(upper=model_bottom)
+
+    # columns
+    x = sites['x'].to_numpy(float)
+    gaps = np.diff(x)
+    spacing = np.median(gaps[gaps > 0]) if (gaps > 0).any() else 1.0
+    half = 0.5 * spacing
+    mids = (x[:-1] + x[1:]) / 2
+    left = np.r_[x[0] - half, mids] if len(x) else x
+    right = np.r_[mids, x[-1] + half] if len(x) else x
+    if bars:   # no wider than one site spacing, so gaps in the survey stay gaps
+        left, right = np.maximum(left, x - half), np.minimum(right, x + half)
+    sites['left'], sites['right'] = left, right
+    edges, column_site = [left[0]], []
+    tol = 1e-9 * max(abs(x).max(), 1.)
+    for i, site_id in enumerate(sites.index):
+        if left[i] > edges[-1] + tol:
+            column_site.append(-1)           # gap
+            edges.append(left[i])
+        column_site.append(site_id)
+        edges.append(max(right[i], edges[-1]))
+    column_site = np.array(column_site)
+
+    # rows
+    elevation = sites['elevation'].astype(float).fillna(0.).to_numpy()
+    if y_axis == 'elevation':
+        top = elevation.max()
+        low = (elevation - model_bottom.to_numpy()).min()
+        dy = max((top - low) / max_rows, 0.25)
+        y_edges = np.arange(low - dy, top + dy, dy)
+    else:
+        y_edges = np.unique(np.round(np.concatenate([[0.]] + list(bottoms.values()) + [sites['doi'].to_numpy()]), 6))
+    y_centres = (y_edges[:-1] + y_edges[1:]) / 2
+
+    res = np.full((len(y_centres), len(column_site)), np.nan)
+    below = np.zeros(res.shape, dtype=bool)
+    elev_of = dict(zip(sites.index, elevation))
+    for j, site_id in enumerate(column_site):
+        if site_id == -1:
+            continue
+        depth = elev_of[site_id] - y_centres if y_axis == 'elevation' else y_centres
+        b = bottoms[site_id]
+        k = np.searchsorted(b, depth, side='right')
+        inside = (depth >= tops[site_id][0]) & (k < len(b))
+        res[inside, j] = rho[site_id][k[inside]]
+        below[:, j] = depth > sites.at[site_id, 'doi']
+
+    # DOI line: a step per site, broken over gaps
+    step_x, step_y = [], []
+    doi_y = elevation - sites['doi'].to_numpy() if y_axis == 'elevation' else sites['doi'].to_numpy()
+    sites['doi_y'] = doi_y
+    for i in range(len(sites)):
+        if i and left[i] > right[i - 1] + tol:
+            step_x.append(np.nan)
+            step_y.append(np.nan)
+        step_x += [left[i], right[i]]
+        step_y += [doi_y[i], doi_y[i]]
+
+    # shown down to a little below the deepest DOI (or the whole model without DOI)
+    depth_bottom = model_bottom.max()
+    if doi and len(sites):
+        depth_bottom = min(depth_bottom, sites['doi'].max() * 1.1 + 5)
+    if y_axis == 'elevation':
+        lowest = (elevation - (np.minimum(sites['doi'], depth_bottom) if doi else model_bottom).to_numpy()).min()
+        y_range = [lowest - 0.05 * (top - lowest) - 1, top + 0.05 * (top - lowest) + 1]
+    else:
+        y_range = [depth_bottom, -0.02 * depth_bottom - 0.5]   # reversed: depth increases downwards
+    return dict(sites=sites, x_edges=np.array(edges), y_edges=y_edges, res=res, below_doi=below,
+                site_of_column=column_site, step_x=np.array(step_x, float), step_y=np.array(step_y, float),
+                y_range=y_range)
+
 @nosj
 class ModelGraphSettings(PanelSettings):
     z: Literal['depth', 'elevation'] = 'depth'
@@ -111,9 +251,14 @@ class ModelSectionSettings(PanelSettings):
     bars: bool=True
     misfit: bool=True
     doi: bool=True
+    # cells below the DOI: drawn faded, or not at all
+    doi_style: Literal['faded', 'hidden'] = 'faded'
     radius : float=100.0
+    # colour range, always as resistivities [Ω·m] (also when conductivity is shown); the colour bar shows the values
     vmin: float=1.0
     vmax: float=500.
+    quantity: Literal['resistivity', 'conductivity'] = 'resistivity'
+    reverse_colorscale: bool = False
 
     def __getattribute__(self, name):
         x_axis = super().__getattribute__(name)
@@ -221,116 +366,16 @@ class ModelSection(Panel):
             "borderRadius": "6px",
         }
 
-    def render_base(self):
-        
-        if self.dataframe is None: return self.empty_render()
-        df = self.dataframe.copy()
+    def section_models(self):
+        """the models shown: all, or (x-axis a line) those within radius of the line"""
+        from __main__ import sesh
         x_axis = self.settings.x_axis
+        if x_axis.startswith('_line'):
+            if sesh.models is None or x_axis not in sesh.models.columns:
+                return None
+            return sesh.models.loc[np.abs(sesh.models[x_axis.replace('_x', '_y')]) < self.settings.radius]
+        return self.dataframe
 
-
-        if 'line' in x_axis:
-            from __main__ import sesh
-            df = sesh.models.copy()
-            df = df.loc[np.abs(df[x_axis.replace('_x', '_y')])<self.settings.radius]
-        
-        y_axis = self.settings.y_axis
-        res_grid = df.pivot_table('resistivity', x_axis, 'center_depth')
-        x   = np.sort(np.unique(df[x_axis].values))
-        y   = res_grid.columns.values.squeeze()
-
-        if y_axis=='elevation':
-            elev= df.pivot_table('elevation', x_axis).values.squeeze()
-            depth = res_grid.columns.values
-            center_elev = elev[:, None] - depth[None, :]
-            d_elev = int(center_elev.max()-center_elev.min())+50
-            elev_axis = np.arange(d_elev)+center_elev.min()-25
-            dist = np.abs(elev_axis[:, None, None] - center_elev[None, :, :])
-            nearest_idx = dist.argmin(axis=-1)  # (n_elev, n_station)
-
-            # Build station index grid
-            n_elev, n_station = nearest_idx.shape
-            station_idx = np.broadcast_to(
-                np.arange(n_station),
-                (n_elev, n_station)
-            )
-
-            # Direct advanced indexing
-            res_grid = res_grid.values[station_idx, nearest_idx]
-            heaven = elev_axis[:, None] > elev[None, :]
-            hell   = elev_axis[:, None] < (elev[None, :]-depth.max()*1.1)
-
-            res_grid[heaven] = np.nan
-            res_grid[hell]   = np.nan
-
-            y = elev_axis
-        else:
-            res_grid = res_grid.values.T
-
-        if self.settings.bars:
-            n = len(x)
-            if n > 1:
-                inter_dx = np.diff(x)
-                # floor prevents tightly-packed clusters from collapsing all bars to invisible width
-                dx_min = max(inter_dx.min() * 0.49, (x.max() - x.min()) * 0.005)
-            else:
-                dx_min = max(x[0] * 0.1, 1.0)
-
-            x_rep = np.empty(n * 3)
-            x_rep[0::3] = x - dx_min
-            x_rep[1::3] = x
-            x_rep[2::3] = x + dx_min
-
-            res_grid = np.repeat(res_grid, 3, axis=1)
-            x = x_rep
-
-            dx = np.abs(np.diff(x, prepend=x[0]))
-            x_len = x.max() - x.min()
-            needs_gap = dx > 0.03 * x_len
-            only_between_bars = np.zeros(len(needs_gap), dtype=bool)
-            only_between_bars[3::3] = True
-            needs_gap = needs_gap & only_between_bars
-
-            if needs_gap.any():
-                x_with_gaps = np.full(len(x) + 2 * needs_gap.sum(), np.nan)
-                i_x = np.arange(len(x)) + np.cumsum(2 * needs_gap.astype(int))
-                x_with_gaps[i_x] = x
-                res_with_gaps = np.full(res_grid.shape[:1] + x_with_gaps.shape, np.nan)
-                res_with_gaps[:, i_x] = res_grid
-                x = x_with_gaps
-                res_grid = res_with_gaps
-        res_grid = np.log10(res_grid)        
-
-        fig = px.imshow(
-            res_grid, x=x, y=y,
-            aspect='auto',
-            origin='lower',
-            color_continuous_scale='turbo',
-            labels={'x': axis_label(x_axis)+' ▾', 'y': y_axis+' ▾', 'color': 'Resistivity [Ω·m]'},
-            zmin=np.log10(self.settings.vmin),
-            zmax=np.log10(self.settings.vmax),
-        )
-        if y_axis=='depth':
-            fig.update_yaxes(autorange="reversed")
-        fig.update_layout(
-            coloraxis_colorbar=dict(
-                # tickvals = [0, 1, 2, np.log10(self.settings.vmax)],
-                # ticktext = ["1", "10", "100", str(int(self.settings.vmax))],
-                orientation="h",     # horizontal
-                y=-0.45,              # move below plot
-                x=0.5,               # center horizontally
-                xanchor="center",
-                len=0.5,
-                thickness = 10,
-                title=dict(
-                    text="Resistivity [Ωm]",
-                    side="bottom")
-                ),
-            xaxis=dict(
-                title_standoff=4   # default is ~15–20
-            ),
-            hovermode="x")
-        return fig
-    
     def axis_menus(self):
         return {'x': section_x_menu(),
                 'y': axis_menu({'type': f'settings-{self.id}', 'key': 'y_axis'}, ['depth', 'elevation'], self.settings.y_axis)}
@@ -338,193 +383,84 @@ class ModelSection(Panel):
     def render(self):
         if self.dataframe is None: return self.empty_render()
         from __main__ import sesh
-        x_axis = self.settings.x_axis
-        if x_axis.startswith('_line'):
-            near = sesh.models.loc[np.abs(sesh.models[x_axis.replace('_x', '_y')]) < self.settings.radius] if x_axis in sesh.models.columns else sesh.models.iloc[0:0]
-            if len(site_positions(near, x_axis)) == 0:
-                self._site_buffer_site_x = pd.Series(dtype=float)
-                fig = self.message_render(f'No models within {self.settings.radius:g} m of {axis_label(x_axis)}')
-                fig.update_layout(xaxis_title=axis_label(x_axis)+' ▾', yaxis_title=self.settings.y_axis+' ▾', meta={'menus': self.axis_menus()})
-                self._site_buffer_static_shapes = site_buffer_static_shapes(fig)
-                return fig
-        fig = self.render_base()
+        x_axis, y_axis = self.settings.x_axis, self.settings.y_axis
+        df = self.section_models()
+        if df is None or len(site_positions(df, x_axis)) == 0:
+            self._site_buffer_site_x = pd.Series(dtype=float)
+            fig = self.message_render(f'No models within {self.settings.radius:g} m of {axis_label(x_axis)}'
+                                      if x_axis.startswith('_line') else 'No models')
+            fig.update_layout(xaxis_title=axis_title(x_axis)+' ▾', yaxis_title=axis_title(y_axis)+' ▾', meta={'menus': self.axis_menus()})
+            self._site_buffer_static_shapes = site_buffer_static_shapes(fig)
+            return fig
 
-        df = self.dataframe.copy()
-        x_axis = self.settings.x_axis
+        sec = section_grid(df, x_axis, y_axis, bars=self.settings.bars)
+        site_misfit = misfit_by_site(df, sesh.site)
+        colorbar = section_colorbar(self.settings)
+        z = section_values(sec['res'], self.settings.quantity)
+        zmin, zmax = colour_range(self.settings)
+        fig = go.Figure()
+        common = dict(x=sec['x_edges'], y=sec['y_edges'], zmin=zmin, zmax=zmax, colorscale='Turbo',
+                      reversescale=self.settings.reverse_colorscale, zsmooth=False, hoverongaps=False)
+        unit = 'mS/m' if self.settings.quantity == 'conductivity' else 'Ω·m'
+        value = np.where(np.isfinite(sec['res']), 1000. / sec['res'], np.nan) if self.settings.quantity == 'conductivity' else sec['res']
+        hover = (f"site %{{customdata[0]}}<br>{y_axis}: %{{y:.1f}} m<br>{self.settings.quantity}: %{{customdata[1]:.3g}} {unit}<extra></extra>")
+        customdata = np.dstack([np.broadcast_to(sec['site_of_column'][None, :], z.shape), value])
+        if self.settings.doi:
+            above = np.where(sec['below_doi'], np.nan, z)
+            fig.add_trace(go.Heatmap(z=above, customdata=customdata, hovertemplate=hover, colorbar=colorbar, name='Model', **common))
+            if self.settings.doi_style == 'faded':
+                fig.add_trace(go.Heatmap(z=np.where(sec['below_doi'], z, np.nan), opacity=0.3, showscale=False,
+                                         customdata=customdata, hovertemplate=hover.replace('<extra>', ' (below DOI)<extra>'),
+                                         name='Below DOI', **common))
+        else:
+            fig.add_trace(go.Heatmap(z=z, customdata=customdata, hovertemplate=hover, colorbar=colorbar, name='Model', **common))
+
+        sites = sec['sites']
+        if self.settings.doi:
+            # the DOI as a line, so it shows where the blanking starts
+            fig.add_trace(go.Scatter(x=sec['step_x'], y=sec['step_y'], mode='lines', name='DOI',
+                                     line=dict(color='black', width=1, dash='dash'), connectgaps=False, hoverinfo='skip'))
+        if self.settings.misfit:
+            misfit = site_misfit.reindex(sites.index).values
+            fig.add_trace(go.Scatter(x=sites['x'], y=np.minimum(misfit, 7.95), mode='lines', name='Misfit', yaxis='y2',
+                                     line=dict(color='black', width=2), customdata=np.column_stack([sites.index, misfit]),
+                                     hovertemplate='site %{customdata[0]}: misfit %{customdata[1]:.2f}<extra></extra>'))
+            fig.update_layout(yaxis2=dict(title=dict(text=axis_title('misfit'), standoff=10), overlaying='y', side='right',
+                                          showgrid=False, range=[0, 8], fixedrange=True))
+
+        # x: the whole line, else the data; the buffer window (QC) zooms in further below
         if x_axis.startswith('_line'):
             line_id = int(float(x_axis.split('_')[-2]))
-
-        if 'line' in x_axis:
-            from __main__ import sesh
-            df = sesh.models.copy()
-            df = df.loc[np.abs(df[x_axis.replace('_x', '_y')])<self.settings.radius]        
-            x_min = 0
-            x_max = sesh.lines[sesh.lines.line==line_id].total_length.max()
-
+            x_range = [0, sesh.lines[sesh.lines.line == line_id].total_length.max()]
         else:
-            x_min = None
-            x_max = None
-
-        df_layers_long = df.melt(
-            id_vars=[x_axis, 'resistivity', 'misfit','doi', 'layer', 'elevation'],
-            value_vars=['top_depth', 'bottom_depth'],
-            var_name='depth_type',
-            value_name='depth'
-        ).sort_values([x_axis, 'layer', 'depth'])
-        fig.update_layout(
-            margin=dict(l=55, r=200, t=10, b=50, autoexpand=False),
-            yaxis2=dict(title='Misfit', overlaying='y', side='right', showgrid=False)
-        )
-        # ---- Misfit only for buffered sites ----
-        if self.settings.misfit:
-            misfit_df = (
-                df_layers_long
-                .groupby(x_axis)['misfit']
-                .first()
-                .reset_index()
-            )
-
-            misfit_trace = go.Scatter(
-                x=misfit_df[x_axis],
-                y=misfit_df['misfit'],
-                mode='lines',
-                line=dict(color='black', width=2),
-                name='Misfit',
-                yaxis='y2'
-            )
-
-            y_dashed = misfit_df['misfit'].copy()
-            y_dashed[y_dashed <= 8] = np.nan
-            y_dashed[y_dashed > 8] = 7.95
-
-            fig.add_trace(go.Scatter(
-                x=misfit_df[x_axis],
-                y=y_dashed,
-                mode="lines",
-                line=dict(color="rgba(0,0,0,0.7)", dash="dash"),
-                showlegend=False,
-                yaxis='y2'
-            ))
-
-            fig.add_trace(misfit_trace)
-
-            fig.update_layout(
-                legend=dict(x=1.05, y=0.2,xanchor="left",yanchor="top",bgcolor="rgba(255,255,255,0.8)")
-                )
-
-            fig.update_layout(yaxis2=dict(title=dict(text="Misfit",standoff=10),overlaying="y",side="right",showgrid=False))
-        
-        doi_df = (df_layers_long.groupby(x_axis)["doi"].first().reset_index())        
-        if self.settings.y_axis=='elevation':
-            doi_df['doi'] = df.groupby(x_axis)['elevation'].first().values - doi_df['doi'].values
-            ylim = [doi_df["doi"].min()-8, df_layers_long["elevation"].max()+8]
-        else:
-            ylim = [doi_df["doi"].max()+8, df_layers_long["depth"].min()-8]
-        
-        if x_min is None:
-            x_min = df_layers_long[x_axis].min()
-        if x_max is None:
-            x_max = df_layers_long[x_axis].max()
-
-        if self.settings.doi:    
-            if not doi_df.empty:
-
-                # in elevation mode ylim[0] is the bottom; in depth mode depth.max() is the bottom
-                if self.settings.y_axis == 'elevation':
-                    y_fill = ylim[0] - 50
-                else:
-                    y_fill = df_layers_long["depth"].max() + 50
-
-                fig.add_trace(
-                    go.Scatter(
-                        x=np.concatenate([
-                            [x_min],
-                            doi_df[x_axis].values,
-                            [x_max],
-                            [x_min]
-                        ]),
-                        y=np.concatenate([
-                            [y_fill],
-                            doi_df["doi"].values,
-                            [y_fill],
-                            [y_fill]
-                        ]),
-                        fill="toself",
-                        fillcolor="rgba(255,255,255,0.6)",
-                        line=dict(width=0, shape='hvh' if self.settings.bars else 'linear'),
-                        name="Below DOI",
-                    )
-                )
-
+            x_range = [sec['x_edges'][0], sec['x_edges'][-1]]
+        fig.update_xaxes(range=x_range, autorange=False)
         site_x = site_positions(df, x_axis)
         self._site_buffer_site_x = site_x
-        fig.update_xaxes(range=[x_min, x_max], autorange=False)
         apply_site_buffer(fig, site_x, self.buffer)
-        fig.update_yaxes(range=ylim, autorange=False)
 
-        if self.settings.misfit:
-            fig.update_layout(yaxis2=dict(range=[0, 8]))
-
-        # the map's mean-res interval, when it's in this section's y units (depth interval or elevation slice)
-        if self.mean_res_interval is not None and self.mean_res_interval[0] == self.settings.y_axis:
+        # y: always set explicitly (depth down, elevation up), down to a little below the deepest DOI
+        fig.update_layout(yaxis_range=sec['y_range'], yaxis_autorange=False)   # not update_yaxes: that also sets the misfit axis
+        if self.mean_res_interval is not None and self.mean_res_interval[0] == y_axis:
             _, top, bot = self.mean_res_interval
-            fig.add_hrect(
-                y0=top, y1=bot,
-                fillcolor='rgba(255,255,255,0.25)',
-                line_color='rgba(255,255,255,0.8)',
-                line_width=1,
-                layer='above',
-            )
-        fig.update_layout(meta={**site_lookup(df, x_axis), 'menus': self.axis_menus()})
+            fig.add_hrect(y0=top, y1=bot, fillcolor='rgba(255,255,255,0.25)', line_color='rgba(255,255,255,0.8)',
+                          line_width=1, layer='above')
+        fig.update_layout(
+            xaxis_title=axis_title(x_axis)+' ▾', yaxis_title=axis_title(y_axis)+' ▾',
+            xaxis=dict(title_standoff=4, showline=True, mirror=True), yaxis=dict(showline=True, mirror=True),
+            # the colour bar sits under the x axis title (see section_colorbar)
+            margin=dict(l=75, r=200, t=10, b=105, autoexpand=False),
+            legend=dict(x=1.05, y=0.2, xanchor='left', yanchor='top', bgcolor='rgba(255,255,255,0.8)'),
+            hovermode='x',
+            # keeps the user's zoom when the section is redrawn for something else (mean-res depth on the map,
+            # colours...); a new buffer window or axis still sets the range
+            uirevision=f'{x_axis}-{y_axis}',
+            meta={**site_lookup(df, x_axis), 'menus': self.axis_menus()},
+        )
+        if x_axis == 'daytime':
+            fig.update_xaxes(tickformat='d')
         self._site_buffer_static_shapes = site_buffer_static_shapes(fig)
         return fig
-        
-        # def add_callbacks(self, app):
-        #     super().add_callbacks(app)
-
-        #     @app.callback(
-        #         Output(self.id, 'figure', allow_duplicate=True),
-        #         Output('data-buffer','data', allow_duplicate=True),
-        #         Input('next-buffer', 'data'),
-        #         Input('prev-buffer', 'data'),
-        #         State('buffer','length'),
-        #         prevent_initial_call=True
-        #     )
-        #     def update_buffer(data,length):
-        #         if not ctx.triggered:
-        #             raise PreventUpdate
-        #         trigger_id = ctx.triggered[0]['prop_id'].split('.')[0]
-
-        #         highlighted = m1.highlighted
-        #         if trigger_id == 'next-buffer':
-        #             self.buffer_start += length
-        #             if self.buffer_start > len(self.dataframe): self.buffer_start-=length 
-        #         elif trigger_id == 'prev-buffer':
-        #             self.buffer_start -= length
-        #             if self.buffer_start>0: self.buffer_start=0
-                    
-        #         return self.render(), {"length": length, "start_site": self.buffer_start}
-            
-        #     @app.callback(
-        #         Output(self.id, 'figure', allow_duplicate=True),
-        #         Input('next-buffer', 'data'),
-        #         prevent_initial_call=True
-        #     )
-        #     def update_buffer(data,length):
-        #         if not ctx.triggered:
-        #             raise PreventUpdate
-        #         trigger_id = ctx.triggered[0]['prop_id'].split('.')[0]
-
-        #         highlighted = m1.highlighted
-        #         if trigger_id == 'next-buffer':
-        #             self.buffer_start += length
-        #             if self.buffer_start > len(self.dataframe): self.buffer_start-=length 
-        #         elif trigger_id == 'prev-buffer':
-        #             self.buffer_start -= length
-        #             if self.buffer_start>0: self.buffer_start=0
-        #         return self.render()
-        #     return fig
-
     def add_callbacks(self, app):
         super().add_callbacks(app)
 
