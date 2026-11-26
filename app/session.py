@@ -28,17 +28,86 @@ class Session:
     site:   pd.DataFrame = None
     lines:  pd.DataFrame = None
     forwards: List[Forward] = None
+    # instrument of each (low, high moment) pair in forwards: instrument_names[i] goes with forwards[2i], forwards[2i+1]
+    # and with system_id 2i/2i+1 in data. None in sessions saved before instruments were told apart (one instrument).
+    instrument_names: List[str] = None
     settings: SessionSettings = None
     save_dir: str = None
 
     def __post_init__(self):
         self._dmfwr = None
-    
+        self._dmfwr_cache = {}
+
     @property
     def dmfwr(self):
+        """forward operator of the first (or only) instrument"""
         if self._dmfwr is None:
             self._dmfwr = self.forwards[0] + self.forwards[1]
         return self._dmfwr
+
+    @property
+    def instruments(self):
+        """instruments in the data, in forwards order ([None] for a session without an 'instrument' column)"""
+        if self.data is None or 'instrument' not in self.data.columns or not self.instrument_names:
+            return [None]
+        present = set(self.data['instrument'].unique())
+        return [name for name in self.instrument_names if name in present]
+
+    def dmfwr_for(self, instrument):
+        """combined low + high moment forward operator of one instrument"""
+        if instrument is None or not self.instrument_names:
+            return self.dmfwr
+        if instrument not in self._dmfwr_cache:
+            i = self.instrument_names.index(instrument)
+            self._dmfwr_cache[instrument] = self.forwards[2 * i] + self.forwards[2 * i + 1]
+        return self._dmfwr_cache[instrument]
+
+    def instrument_data(self, instrument):
+        """the data rows of one instrument (all data for None)"""
+        if instrument is None or 'instrument' not in self.data.columns:
+            return self.data
+        return self.data[self.data['instrument'] == instrument]
+
+    def merge_upload(self, data, forwards, instrument_names):
+        """
+        Add one temframe.from_zip_content result (data, forwards, instrument_names) to the session's data, e.g. a
+        second day of the same survey or soundings made with another loop. Instruments already in the session keep
+        their forwards and system_id pair; a new one is appended. Sites are renumbered so all sites, old and new,
+        are in the order they were measured. Models and drawn lines are dropped, as they were made for other data.
+        """
+        if self.data is None:
+            self.data, self.forwards, self.instrument_names = data, list(forwards), list(instrument_names)
+        else:
+            # inversion results don't carry over (the models are dropped below)
+            old = self.data.drop(columns=['dbdt_syn', 'misfit'], errors='ignore')
+            if 'instrument' not in old.columns:
+                old['instrument'] = '(earlier upload)'
+                old['moment'] = old['system_id'] % 2
+            names = list(self.instrument_names or ['(earlier upload)'])
+            forwards_all = list(self.forwards)
+            new = data.copy()
+            for i, name in enumerate(instrument_names):
+                if name not in names:
+                    names.append(name)
+                    forwards_all += list(forwards[2 * i:2 * i + 2])
+                rows = new['instrument'] == name
+                new.loc[rows, 'system_id'] = 2 * names.index(name) + new.loc[rows, 'moment']
+            new['sys_gate'] = new['system_id'] + new['gate_id'] / 1e6
+            # keep the two uploads' sites apart while renumbering
+            new['site_id'] = new['site_id'] + old['site_id'].max() + 1
+            merged = pd.concat([clean_table(old), new], ignore_index=True)
+            order = merged.groupby('site_id')['daytime'].first().sort_values(kind='stable')
+            merged['site_id'] = merged['site_id'].map(pd.Series(range(len(order)), index=order.index))
+            merged.sort_values(['site_id', 'system_id', 'gate_id'], inplace=True, kind='stable')
+            merged.reset_index(drop=True, inplace=True)
+            merged['data_id'] = range(len(merged))
+            temframe.add_utm_and_distance(merged)
+            self.data, self.forwards, self.instrument_names = merged, forwards_all, names
+        self._dmfwr, self._dmfwr_cache = None, {}
+        self.models = None
+        self.lines = None
+        self.data['include'] = temframe.include_mask(self.data)
+        return self
 
 
     def save(self, folder=None, binary_threshold=100):
@@ -135,11 +204,15 @@ class Session:
                         utm_x=('utm_x','first'),
                         utm_y=('utm_y','first'),
                         distance=('distance','first'),
+                        # enabled gates left after processing; 0 means nothing left to invert
+                        gates_used=('include', 'sum'),
                         )
+            if 'instrument' in df.columns:
+                aggfunc['instrument'] = ('instrument', 'first')
 
             if 'misfit' in df.columns:
+                # over enabled gates only, as temframe.site_misfit (the misfit in the model rows)
                 aggfunc['misfit'] = ('misfit', rounded_nanmean)
-                aggfunc['gates_used']=('include', 'sum')
                 df.loc[df['include']==False, 'misfit'] = np_nan
 
             site = df.groupby('site_id', as_index=False).agg(**aggfunc)

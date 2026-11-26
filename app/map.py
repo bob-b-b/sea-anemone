@@ -326,7 +326,7 @@ class Map(Panel):
         settings = MapSettings(id='map', **kwargs)
         super().__init__(id='map', settings=settings)
         self.dataframe = data
-        self.layer_order=['tif', 'meanres', 'buffer', 'sites', 'highlight', 'lines']
+        self.layer_order=['tif', 'meanres', 'buffer', 'sites', 'nodata', 'highlight', 'lines']
 
     def render(self):
         if self.dataframe is None: return self.empty_render()
@@ -390,6 +390,15 @@ class Map(Panel):
 
             for trace in buffer_trace.data:
                 fig.add_trace(trace)
+
+        # sites with every gate disabled in Process: nothing left to invert, so they stand out in grey
+        nodata = df_plot[df_plot['gates_used'] == 0] if 'gates_used' in df_plot.columns else df_plot.iloc[0:0]
+        fig.add_trace(go.Scattermap(
+            lat=nodata['latitude'], lon=nodata['longitude'], customdata=[[s] for s in nodata['site_id']],
+            mode='markers', name='No enabled data', showlegend=self.settings.legend and len(nodata) > 0,
+            marker=dict(size=self.settings.markersize, color='#9e9e9e'),
+            hovertemplate='site %{customdata[0]}: no enabled data<extra></extra>'))
+        c_layers.append('nodata')
 
         fig.update_layout(map_style="white-bg",
             map_layers=[

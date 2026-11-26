@@ -64,16 +64,14 @@ m1.res_panel = mod2
 buf = SiteBuffer(length=50)
 buf.section = dbdt2
 m1.buffer = dbdt2.buffer = mod2.buffer = buf
+Simple_inv = SimpleInversion(dataframe=sesh.data)
 Multi_inv = MultiInversion( dataframe=sesh.data )
-Multi_inv.map_panel = m1
-Multi_inv.model_graph = mod1
-Multi_inv.model_section = mod2
 Sing_inv  = Single_site(    dataframe=sesh.data, rho=10 )
 u1        = Upload(session_files=session_files)
 
 hkr       = HotKeyReminder()
 
-panels = [u1, m1, dbdt1, dbdt2, mod1, table_overview, mod2, Multi_inv, Sing_inv, rhoa, hkr]
+panels = [u1, m1, dbdt1, dbdt2, mod1, table_overview, mod2, Simple_inv, Multi_inv, Sing_inv, rhoa, hkr]
 nodes = [node for panel in panels for node in panel.to_nodes()]
 
 
@@ -356,6 +354,19 @@ def move_buffer(beginning_clicks, prev_clicks, next_clicks, length):
             mod1.render(), section_selection_patch(mod2), buf.store())
 
 @app.callback(
+    m1.output,
+    Input("invert_layout", "n_clicks"),
+    Input("review_layout", "n_clicks"),
+    prevent_initial_call=True
+)
+def refresh_map_sites(*_):
+    # gates disabled in Process since the map was drawn (grey sites have nothing left to invert)
+    if sesh.data is None:
+        raise PreventUpdate
+    m1.dataframe = sesh.overview.copy()
+    return m1.render()
+
+@app.callback(
     Output("model_section", "figure", allow_duplicate=True),
     Output("model_graph", "figure", allow_duplicate=True),
     Input("review_layout", "n_clicks"),
@@ -493,7 +504,7 @@ def cross_panel_click(model_click, ttem_click, map_click, invert_layout_color, r
         x_value = click_data['points'][0]['x']
         site_id = mod2.dataframe.query(f'{mod2.settings.x_axis} == @x_value')['site_id'].iloc[0]
     elif trigger_id == 'map':
-        if m1._layers[click_data['points'][0]['curveNumber']] in ('buffer', 'sites', 'highlight'):
+        if m1._layers[click_data['points'][0]['curveNumber']] in ('buffer', 'sites', 'nodata', 'highlight'):
             x_value,y_value = click_data['points'][0]['lon'],click_data['points'][0]['lat']
             all_dist = cdist(m1.dataframe.latitude, m1.dataframe.longitude, y_value+0.00000002, x_value+0.000000002)
             site_id = m1.dataframe.loc[np.argmin(all_dist), 'site_id']
@@ -506,66 +517,67 @@ def cross_panel_click(model_click, ttem_click, map_click, invert_layout_color, r
             section_selection_patch(dbdt2), rhoa.render(), buf.store())
 
 @app.callback(
-    Output("starting-model", "data", allow_duplicate=True),
-    Input("multi_inv", "relayoutData"),
-    State("starting-model", "data"),
-    prevent_initial_call=True
-)
-def update_starting_model_from_drag(relayout, model):
-    if not relayout:
-        raise PreventUpdate
-
-    # Look for moved vertical line
-    moved = [k for k in relayout if k.endswith(".x0")]
-    if not moved:
-        raise PreventUpdate
-
-    new_rho = relayout[moved[0]]
-
-    # Update starting model
-    model["rho"] = float(new_rho)
-
-    return model
-
-@app.callback(
-    Output("starting-model", "data", allow_duplicate=True),
-    Input("inv-single", "relayoutData"),
-    State("starting-model", "data"),
-    prevent_initial_call=True
-)
-def update_starting_model_from_single_drag(relayout, model):
-    if not relayout:
-        raise PreventUpdate
-
-    moved = [k for k in relayout if k.endswith(".x0")]
-    if not moved:
-        raise PreventUpdate
-
-    model["rho"] = float(relayout[moved[0]])
-    return model
-
-
-@app.callback(
     Output("inv-log-poll", "n_intervals"),
     Input("invert_all_button", "n_clicks"),
+    Input("invert_default_button", "n_clicks"),
     prevent_initial_call=True,
 )
-def reset_polling(n):
+def reset_polling(*_):
     return 0
+
+
+def section_axis_options():
+    """x-axis options of the sections: the session's lines, then site id and time"""
+    options = ['site_id', 'daytime']
+    if sesh.lines is not None and len(sesh.lines):
+        options = [f'line {line_id:0.0f}' for line_id in sesh.lines['line'].unique()] + options
+    return options
+
+
+def reset_panels():
+    """forget what the panels show of the previous data / session: lines, selection, models, inversion results"""
+    m1.lines = sesh.lines.copy() if sesh.lines is not None else None
+    m1.settings.view = None   # centre the map on the new data
+    m1.drawing = False
+    for panel in [m1, mod1, mod2, dbdt2]:
+        panel.highlighted = None
+    if mod2.settings.x_axis.startswith('_line'):
+        mod2.settings.x_axis = 'site_id'
+    if dbdt2.settings.x_axis.startswith('_line'):
+        dbdt2.settings.x_axis = 'site_id'
+    mod2.mean_res_interval = None
+    buf.reset()
+    for panel in (Simple_inv, Multi_inv):
+        panel.show_starting_model()
+    Sing_inv.curves = None
+    m1.grid = None
+
+
+section_axis_outputs = [
+    Output('model_section_axis', 'options', allow_duplicate=True),
+    Output({'type': 'settings-model_section', 'key': 'x_axis'}, 'options', allow_duplicate=True),
+    Output('model_section_axis', 'value', allow_duplicate=True),
+]
+
 
 @app.callback(
     [Output('output-data-upload', 'children'),
 
-     m1.output, dbdt1.output, dbdt2.output, rhoa.output, 
-     Multi_inv.output, Sing_inv.output,
+     m1.output, dbdt1.output, dbdt2.output, rhoa.output,
+     Simple_inv.output, Multi_inv.output, Sing_inv.output,
 
      Output('output-data-summary', 'children', allow_duplicate=True),
      Output('upload-toast', 'is_open'),
      Output('upload-toast', 'children'),
      Output('process_layout', 'disabled', allow_duplicate=True),
      Output('invert_layout', 'disabled', allow_duplicate=True),
+     Output('review_layout', 'disabled', allow_duplicate=True),
+     Output('interpret_layout', 'disabled', allow_duplicate=True),
+     *section_axis_outputs,
     ],
     Input('upload-data', 'contents'),
+    State('upload-data', 'filename'),
+    State('upload-append', 'value'),
      running=[
          (Output("upload-data", "disabled"), True, False),
          (Output("data-loading-overlay", "style"), {
@@ -580,57 +592,57 @@ def reset_polling(n):
      ],
     prevent_initial_call=True
 )
-def upload_file(contents):
+def upload_file(contents, filenames, append):
     global sesh
-    if contents is None:
+    if not contents:
         raise PreventUpdate
-    if contents[0].startswith('data:application/json'):
-        import base64
-        codec,info = contents[0].split(';')[1].split(',')
-        sesh_str = base64.b64decode(info).decode().replace('null', 'None')
-        sesh_dict = dict(eval(sesh_str))
-        filepath = sesh_dict['save_dir'].replace(' ', '%20')
-        return [no_update]*5 + [html.Div(f'File: {sesh_dict['save_dir']}'), f"#load={filepath}"]
-    warning_msg = None
-    if sesh.save_dir is None:
-        warning_msg = "No working directory selected. You can still explore data; choose Save to set one."
-    if contents[0].startswith('data:application/x-zip') or contents[0].startswith('data:application/zip'):
-        sesh.data, sesh.forwards = temframe.from_zip_content(contents[0])
-    else:
-        print(contents[0][:500])
-        print('data upload failed')
-        return [no_update]*7
+    n_outputs = 15 + len(section_axis_outputs)
+    zips = [(name, c) for name, c in zip(filenames or [''] * len(contents), contents)
+            if c.startswith('data:application/x-zip') or c.startswith('data:application/zip')
+            or c.startswith('data:application/x-zip-compressed') or (name or '').lower().endswith('.zip')]
+    if not zips:
+        print('data upload failed: no zip file in', filenames)
+        return [html.Div("Upload failed: drop one or more .zip files of USF data.")] + [no_update] * (n_outputs - 1)
 
-        # except Exception as e:
-        #     return (html.Div("Upload failed."),no_update,no_update,no_update,no_update,no_update,no_update,build_data_summary(),True,f"Upload failed: Only one geometry is supported at a time",True,True,no_update,no_update,no_update,no_update,no_update,{'display': 'block'}, {'display': 'block'})
-    buf.reset()
-    # sesh.site = sesh.overview
+    # each dropped zip is read on its own (one per day, loop size...) and they are merged into one survey; without
+    # 'add to the loaded data' this starts a new project, so nothing of the previous data (lines, models) is kept
+    if not append or sesh.data is None:
+        sesh = session.Session(save_dir=sesh.save_dir)
+    failed = []
+    for name, content in zips:
+        try:
+            sesh.merge_upload(*temframe.from_zip_content(content))
+        except Exception as e:
+            print(f'could not read {name}: {e}')
+            failed.append(name)
+    if sesh.data is None:
+        return [html.Div(f"Upload failed: no low + high moment soundings found in {', '.join(failed)}.")] + [no_update] * (n_outputs - 1)
+
+    reset_panels()
     sesh.data['include'] = temframe.include_mask(sesh.data)
-    sesh.models          = None
     m1.dataframe    = sesh.overview.copy()
-    
-    
-    mod1.dataframe  = sesh.models
-    mod2.dataframe  = sesh.models
+    mod1.dataframe  = None
+    mod2.dataframe  = None
     dbdt2.dataframe = sesh.data.copy()          # keep full section view
     show_sites(buf.window())
-    Multi_inv.dataframe = sesh.data.copy()
-    Sing_inv.dataframe = sesh.data.copy()
-    
-    # t1.dataframe = TABLES['overview'].copy()
-    new_process_clicks = no_update
+    for panel in (Simple_inv, Multi_inv, Sing_inv):
+        panel.dataframe = sesh.data.copy()
 
-    #return html.Div("File uploaded successfully."), False, False, new_process_clicks#, t1.render()
-    if 'site_id' in sesh.data.columns:
-        toast_count = int(sesh.data.loc[sesh.data['site_id'] != -1, 'site_id'].nunique())
-    else:
-        toast_count = int(len(sesh.data))
-    toast_msg = f"Uploaded {toast_count} sites."
-    upload_msg = "File uploaded successfully."
-    if warning_msg:
-        upload_msg = f"{upload_msg} {warning_msg}"
+    n_sites = int(sesh.data.loc[sesh.data['site_id'] != -1, 'site_id'].nunique())
+    instruments = [i for i in sesh.instruments if i is not None]
+    toast_msg = f"Uploaded {n_sites} sites" + (f" from {len(instruments)} instruments ({'; '.join(instruments)})" if len(instruments) > 1 else '') + '.'
+    upload_msg = f"{len(zips) - len(failed)} file(s) loaded: {n_sites} sites."
+    if len(instruments) > 1:
+        upload_msg += f" Instruments: {'; '.join(instruments)}."
+    if failed:
+        upload_msg += f" Not readable: {', '.join(failed)}."
+    if sesh.save_dir is None:
+        upload_msg += " No working directory selected. You can still explore data; choose Save to set one."
+    options = section_axis_options()
 
-    return html.Div(upload_msg), m1.render(), dbdt1.render(), dbdt2.render(), rhoa.render(), Multi_inv.render(), Sing_inv.render(), 'data uploaded', True, toast_msg, False, False
+    return (html.Div(upload_msg), m1.render(), dbdt1.render(), dbdt2.render(), rhoa.render(), Simple_inv.render(),
+            Multi_inv.render(), Sing_inv.render(), 'data uploaded', True, toast_msg, False, False, True, True,
+            options, options, 'site_id')
 
 
 # @app.callback(
@@ -752,9 +764,14 @@ layout_output_list = [
         Output('use-borehole', 'label', allow_duplicate=True),
         Output('borehole-options-container', 'style', allow_duplicate=True),
 
+        Simple_inv.output,
+        *section_axis_outputs,
 
         Output('url', 'hash', allow_duplicate=True),
 ]
+
+CWD_OUTPUT = 18  # index of current-working-directory in layout_output_list
+assert layout_output_list[CWD_OUTPUT].component_id == 'current-working-directory'
 
 def no_update_factory(n):
     return [no_update for _ in range(n)]
@@ -795,35 +812,36 @@ def handle_url_hash(url_hash, model):
         if folder_path:
             sesh.save_dir = folder_path + '/' if not folder_path.endswith('/') else folder_path
             print(f'Working directory changed to: {sesh.save_dir}')
-            res[-5] = sesh.save_dir
+            res[CWD_OUTPUT] = sesh.save_dir
 
     if url_hash.startswith('#load'):
         folder = url_hash.split('=')[1].replace('%20', ' ').replace('%22', '')
         print(f'loading session from folder: {folder}')
         sesh = session.Session.from_folder(folder)
-        res[-5] = sesh.save_dir
+        res[CWD_OUTPUT] = sesh.save_dir
 
-        # drop what the panels still hold from the previous session
-        m1.lines = sesh.lines.copy() if sesh.lines is not None else None
-        m1.settings.view = None
-        for panel in [m1, mod1, mod2, dbdt2]:
-            panel.highlighted = None
+        # drop what the panels still hold from the previous session; the session's own lines go to the map and,
+        # as x-axis options, to the sections (they were drawn but could not be picked until a new line was drawn)
+        reset_panels()
+        mod1.dataframe = mod2.dataframe = None
+        options = section_axis_options()
+        res[-4], res[-3], res[-2] = options, options, 'site_id'
 
         if sesh.data is not None:
             m1.dataframe    = sesh.overview.copy()
             dbdt2.dataframe = sesh.data.copy()          # keep full section view
-            buf.reset()
             show_sites(buf.window())
 
-            Multi_inv.dataframe = sesh.data.copy()
-            Sing_inv.dataframe = sesh.data.copy()
+            for panel in (Simple_inv, Multi_inv, Sing_inv):
+                panel.dataframe = sesh.data.copy()
             res[0] = m1.render()
             res[1] = dbdt1.render()
             res[2] = dbdt2.render()
             res[3] = rhoa.render()
             res[4] = Multi_inv.render()
             res[5] = Sing_inv.render()
-        
+            res[-5] = Simple_inv.render()
+
         if sesh.models is not None:
             mod2.dataframe  = sesh.models.copy()
             show_sites(buf.window())

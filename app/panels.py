@@ -1,7 +1,7 @@
 from dataclasses import field
 from basepanel import *
 from map import Map, MapSettings
-from inversion_panels import MultiInversion, MultiInversionSettings, Single_site, SinglesiteSettings
+from inversion_panels import MultiInversion, MultiInversionSettings, SimpleInversion, Single_site, SinglesiteSettings
 from model import ModelGraph, ModelGraphSettings, ModelSection, ModelSectionSettings
 
 from dash import dash_table, ctx, no_update
@@ -1007,7 +1007,13 @@ class Upload(Panel):
                         'textAlign': 'center',
                     },
                     multiple=True,
+                    accept='.zip',
                 ),
+                html.Small("Drop one or more .zip files of USF data (e.g. one per day). Soundings with different "
+                           "loop sizes are recognised and inverted with their own system settings.",
+                           style={'color': '#6c757d'}),
+                dbc.Checkbox(id='upload-append', value=False, label='Add to the loaded data (instead of starting a new project)',
+                             style={'marginTop': '6px'}),
                 html.Div(id='output-data-upload'),
                 html.Div(id='output-data-summary', style={'marginTop': '8px'}),
                 dbc.Toast(
