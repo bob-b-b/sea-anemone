@@ -124,6 +124,7 @@ class dbdtSounding(Panel):
             x=self.settings.x_axis,
             y='dbdt',
             color_discrete_sequence=["black", "black"],
+            custom_data=["system_id", "data_id", "site_id"],   # so enabled points can be selected / highlighted too
             color="system_id",
             # title="dbdt vs time by site_id",
             # custom_data=["system_id", "data_id"],
@@ -203,6 +204,7 @@ class dbdtSounding(Panel):
             x=self.settings.x_axis,
             y='dbdt',
             color_discrete_sequence=["black", "black"],
+            custom_data=["system_id", "data_id", "site_id"],   # so enabled points can be selected / highlighted too
             color="system_id",
             # title="dbdt vs time by site_id",
             # custom_data=["system_id", "data_id"],
@@ -310,7 +312,7 @@ class dbdtSounding(Panel):
         self.add_axis_menus(fig)
         # no hover labels (they covered the data); 'none' still sends hover events, unlike 'skip'
         fig.update_traces(hoverinfo='none', hovertemplate=None)
-        return fig
+        return apply_gate_selection(fig, self)
 
 
 class rhoaSounding(dbdtSounding):
@@ -330,6 +332,28 @@ class rhoaSounding(dbdtSounding):
         rho_a = ((current*area)**(2/3) * (mu0**(5/3))) / ((20 * dbdt)**(2/3) * (pi**(1/3)) * time**(5/3))
         return rho_a
 
+
+    def rhoa_range(self):
+        """log10 y range of the shown apparent resistivities: all enabled points and the model curves, and the bulk
+        (5-95 %) of the disabled ones, so a few wild noisy gates don't squash the rest"""
+        df = self.dataframe[self.dataframe['site_id'] != -1] if self.dataframe is not None else None
+        if df is None or df.empty:
+            return [-1, 2.7]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            rhoa = np.log10(self.to_rhoa(df['time'].values, np.abs(df['dbdt'].values)))
+            syn = np.log10(self.to_rhoa(df['time'].values, np.abs(df['dbdt_syn'].values))) if 'dbdt_syn' in df.columns else np.array([])
+        include = include_mask(df).to_numpy()
+        keep = np.r_[rhoa[include], syn]
+        keep = keep[np.isfinite(keep)]
+        rest = rhoa[~include]
+        rest = rest[np.isfinite(rest)]
+        if len(rest):
+            keep = np.r_[keep, np.percentile(rest, [5, 95])]
+        if not len(keep):
+            return [-1, 2.7]
+        lo, hi = keep.min(), keep.max()
+        pad = max(0.1, 0.05 * (hi - lo))
+        return [lo - pad, hi + pad]
 
     def _add_site_lines(self, fig, dataframe, y_axis):
         colors = {'lm': self.settings.lm_color, 'hm': self.settings.hm_color}
@@ -414,6 +438,7 @@ class rhoaSounding(dbdtSounding):
             x=self.settings.x_axis,
             y='rhoa',
             color_discrete_sequence=["black", "black"],
+            custom_data=["system_id", "data_id", "site_id"],   # so enabled points can be selected / highlighted too
             color="system_id",
 
             # custom_data=["system_id", "data_id"],
@@ -466,6 +491,7 @@ class rhoaSounding(dbdtSounding):
             x=self.settings.x_axis,
             y='rhoa',
             color_discrete_sequence=["black", "black"],
+            custom_data=["system_id", "data_id", "site_id"],   # so enabled points can be selected / highlighted too
             color="system_id",
             # custom_data=["system_id", "data_id"],
             error_y=error_ub,
@@ -484,7 +510,7 @@ class rhoaSounding(dbdtSounding):
 
         fig.update_layout(
             yaxis_type="log",
-            yaxis_range=[-1, 2.7],
+            yaxis_range=self.rhoa_range(),
             xaxis_type="log" if self.settings.x_axis == 'time' else "linear",
             xaxis_title=axis_title(self.settings.x_axis),
             yaxis_title="Apparent resistivity [Ω·m]",
@@ -646,6 +672,7 @@ class dbdtSection(Panel):
             x=x_axis,
             y='dbdt',
             color_discrete_sequence=["black", "black"],
+            custom_data=["system_id", "data_id", "site_id"],   # so enabled points can be selected / highlighted too
             color="system_id",
             error_y=error_ub,
             error_y_minus=error_lb,
@@ -782,6 +809,7 @@ class dbdtSection(Panel):
             x=x_axis,
             y='dbdt',
             color_discrete_sequence=["black", "black"],
+            custom_data=["system_id", "data_id", "site_id"],   # so enabled points can be selected / highlighted too
             color="system_id",
             # title="dbdt vs time by site_id",
             # custom_data=["system_id", "data_id"],
@@ -930,6 +958,7 @@ class dbdtSection(Panel):
             fig = self.observed_by_gate_id()
             apply_site_buffer(fig, site_x, self.buffer)
             self.add_axis_menus(fig, x_axis)
+            apply_gate_selection(fig, self)
             self._site_buffer_static_shapes = site_buffer_static_shapes(fig)
             return fig
 
@@ -984,6 +1013,7 @@ class dbdtSection(Panel):
         self.add_axis_menus(fig, x_axis)
         # no hover labels; hover events still move the map's hover marker
         fig.update_traces(hoverinfo='none', hovertemplate=None)
+        apply_gate_selection(fig, self)
         self._site_buffer_static_shapes = site_buffer_static_shapes(fig)
         return fig
 
@@ -1032,21 +1062,6 @@ class Upload(Panel):
                            "files exported by stb2xyz (or a .zip of them). Soundings with different loop sizes are "
                            "recognised and inverted with their own system settings.",
                            style={'color': '#6c757d'}),
-                html.Details([
-                    html.Summary('TEM2Go averaging (towed / walked data)', style={'cursor': 'pointer', 'fontSize': '14px'}),
-                    html.Small('Raw records are averaged into soundings along the track, as Aarhus Workbench does '
-                               '(its defaults below). The averaging window widens with gate time; gates are disabled '
-                               'when their relative error is above STD max − 1 or the curve bends too sharply.',
-                               style={'color': '#6c757d'}),
-                    html.Div([
-                        html.Div([html.Label(label, style={'fontSize': '12px'}),
-                                  dcc.Input(id=f'tem2go-{key}', type='number', value=value, step='any', debounce=True,
-                                            style={'width': '100%'})], style={'width': '15%'})
-                        for key, label, value in (('distance', 'Sounding every [m]', 10), ('w1', 'Width at 10 µs [m]', 10),
-                                                  ('w2', 'Width at 0.1 ms [m]', 15), ('w3', 'Width at 1 ms [m]', 20),
-                                                  ('stdlm', 'STD max LM', 1.2), ('stdhm', 'STD max HM', 1.3))
-                    ], style={'display': 'flex', 'gap': '8px', 'marginTop': '6px'}),
-                ], style={'marginTop': '6px'}),
                 dbc.Checkbox(id='upload-append', value=False, label='Add to the loaded data (instead of starting a new project)',
                              style={'marginTop': '6px'}),
                 html.Div(id='output-data-upload'),
@@ -1482,22 +1497,10 @@ class HotKeyReminder(Panel):
                     html.Div(style={'width':'6px'}),
                     dbc.Button("Enable  [ctrl+e]", id='enableButton'),
                     ]),
-                    dbc.Button("Export to Word", id='exportWordButton', style={"display": "none"}),
                     dbc.Button("🖼️ Export view (.png/.kmz)", id='exportViewButton', color='success', style={"display": "none"}),
                     dbc.Button("🗺️ Export .shp", id='exportShpButton', color='success', style={"display": "none"}),
                     html.Div(dbc.Toast(id="export-toast", header="Export", is_open=False, dismissable=True, duration=12000,
                                        icon="success", style={"position": "fixed", "top": "80px", "right": "20px", "width": 380, "zIndex": 9999})),
-                    html.Small(
-                        id="export-exclusion-status",
-                        children="No sites excluded from Word export.",
-                        style={
-                            "display": "none",
-                            "maxWidth": "280px",
-                            "overflow": "hidden",
-                            "textOverflow": "ellipsis",
-                            "whiteSpace": "nowrap",
-                        },
-                    ),
                     dbc.ButtonGroup([
                         dbc.Button("Beginning [ctrl+b]", id='beginning-buffer', style={}),
                         html.Div(style={'width':'6px'}),
@@ -1549,9 +1552,8 @@ class HotKeyReminder(Panel):
                     ]),
                     html.Div(style={'width':'30px'}),
                     dbc.Tooltip("Save the current session to the default location or select a folder", target='saveButton', placement='top'),
-                    dbc.Tooltip("In Process, disable selected data for analysis. In Interpret, exclude selected sites only from the Word export.", target='disableButton', placement='top'),
-                    dbc.Tooltip("In Process, enable selected data for analysis. In Interpret, include selected sites in the Word export.", target='enableButton', placement='top'),
-                    dbc.Tooltip("Download a Word report with the current interpretation, settings, and included model data.", target='exportWordButton', placement='top'),
+                    dbc.Tooltip("Disable the gates selected in the sounding, apparent resistivity or transect plot.", target='disableButton', placement='top'),
+                    dbc.Tooltip("Enable the gates selected in the sounding, apparent resistivity or transect plot.", target='enableButton', placement='top'),
                     dbc.Tooltip("Save the map with the model section (or the 3D view, when it is the tab shown) as a picture, and a .kmz for Google Earth, in the working directory.", target='exportViewButton', placement='top'),
                     dbc.Tooltip("Save sites, drawn profiles and boreholes as shapefiles for QGIS in the working directory.", target='exportShpButton', placement='top'),
                     dbc.Tooltip("Go to the first collected data site.", target='beginning-buffer', placement='top'),
@@ -1561,7 +1563,6 @@ class HotKeyReminder(Panel):
                     dbc.Tooltip("Go to next", target='highlight_next', placement='top'),
                 ], style={'padding': '10px', 'display': 'flex', 'alignItems': 'center', 'justifyContent': 'space-between'}
                 ),
-                dcc.Download(id="interpretWordDownload"),
                 dcc.Location(id='url_button'),
             ]
         , id='processing_buttons')
@@ -1611,22 +1612,18 @@ class HotKeyReminder(Panel):
 
             return True, f"Session saved to: {save_data.get('dir', 'unknown')}"
         @app.callback(
-            Output("disableButton", "children"),
-            Output("enableButton", "children"),
+            Output("disableButton", "style"),
+            Output("enableButton", "style"),
 
             Output("beginning-buffer", "style"),
             Output("prev-buffer", "style"),
             Output("next-buffer", "style"),
-            # Output("highlight_prev", "style"),
-            # Output("highlight_next", "style"),
             Output("highlight_prev", "children"),
             Output("highlight_next", "children"),
             Output("buffer-length-input", "style"),
             Output("buffer-progress", "style"),
             Output("buffer-progress-text", "style"),
             Output('buffer-length-label', 'style'),
-            Output('exportWordButton', 'style'),
-            Output('export-exclusion-status', 'style'),
             Output('exportViewButton', 'style'),
             Output('exportShpButton', 'style'),
 
@@ -1634,17 +1631,16 @@ class HotKeyReminder(Panel):
             prevent_initial_call=True
         )
         def interpret_mode_ui(color):
-
+            # Interpret: no data processing (Disable / Enable hidden) and no buffer paging, but the exports
             hidden = {"opacity": 0}
             shown = {"opacity": 1}
             export_hidden = {"display": "none"}
             export_shown = {"display": "inline-block"}
 
-
             if color != "primary":
                 return (
-                "Disable [ctrl+d]",
-                "Enable [ctrl+e]",
+                {},  # disableButton
+                {},  # enableButton
                 shown,  # beginning-buffer
                 shown,  # prev-buffer
                 shown,  # next-buffer
@@ -1656,12 +1652,10 @@ class HotKeyReminder(Panel):
                 shown,  # buffer-length-label
                 export_hidden,
                 export_hidden,
-                export_hidden,
-                export_hidden,
             )
             return (
-                "Exclude from Word export [ctrl+d]",
-                "Include in Word export [ctrl+e]",
+                export_hidden,  # disableButton
+                export_hidden,  # enableButton
                 hidden,  # beginning-buffer
                 hidden,  # prev-buffer
                 hidden,  # next-buffer
@@ -1671,75 +1665,6 @@ class HotKeyReminder(Panel):
                 hidden,  # buffer-progress
                 hidden,  # buffer-progress-text
                 hidden,  # buffer-length-label
-                {"display": "inline-block", "fontSize": "12px"},
-                export_shown,
                 export_shown,
                 export_shown,
             )
-
-        @app.callback(
-            Output("interpret-export-excluded-sites", "data"),
-            Output("export-exclusion-status", "children"),
-            Input("disableButton", "n_clicks"),
-            Input("enableButton", "n_clicks"),
-            State("interpret-export-excluded-sites", "data"),
-            State("interpret_layout", "color"),
-            prevent_initial_call=True,
-        )
-        def update_interpret_export_exclusions(
-            disable_clicks, enable_clicks, excluded_sites, interpret_color
-        ):
-            from __main__ import buf
-            from report_export import update_export_exclusions
-
-            if interpret_color != "primary":
-                raise PreventUpdate
-            selected_sites = list(buf.selected)
-            if not selected_sites:
-                return no_update, "Select one or more sites on the map or model section first."
-
-            exclude = ctx.triggered_id == "disableButton"
-            excluded_sites = update_export_exclusions(
-                excluded_sites, selected_sites, exclude
-            )
-            if excluded_sites:
-                sites_text = ", ".join(str(site) for site in excluded_sites)
-                status = (
-                    f"{len(excluded_sites)} site(s) excluded from Word export: "
-                    f"{sites_text}"
-                )
-            else:
-                status = "No sites excluded from Word export."
-            return excluded_sites, status
-
-        @app.callback(
-            Output("interpret-export-excluded-sites", "data", allow_duplicate=True),
-            Output("export-exclusion-status", "children", allow_duplicate=True),
-            Input("upload-data", "contents"),
-            Input("url", "hash"),
-            prevent_initial_call=True,
-        )
-        def reset_interpret_export_exclusions(upload_contents, url_hash):
-            if ctx.triggered_id == "upload-data" and upload_contents is not None:
-                return [], "No sites excluded from Word export."
-            if ctx.triggered_id == "url" and url_hash and url_hash.startswith("#load"):
-                return [], "No sites excluded from Word export."
-            raise PreventUpdate
-
-        @app.callback(
-            Output("interpretWordDownload", "data"),
-            Input("exportWordButton", "n_clicks"),
-            State("interpret-export-excluded-sites", "data"),
-            State("interpret_layout", "color"),
-            prevent_initial_call=True,
-        )
-        def export_interpretation_report(_, excluded_sites, interpret_color):
-            from __main__ import m1, mod2, sesh
-            from report_export import build_interpretation_docx, report_filename
-
-            if interpret_color != "primary":
-                raise PreventUpdate
-            report = build_interpretation_docx(
-                sesh, excluded_sites, m1.settings, mod2.settings
-            )
-            return dcc.send_bytes(report, report_filename(sesh))

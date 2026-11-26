@@ -98,6 +98,36 @@ class SiteBuffer:
         return {'length': self.length, 'start_site': self.start, 'total': len(self.sites())}
 
 
+# data_ids of the gates last selected in the sounding, apparent resistivity or transect plot: all three highlight
+# them, and Disable / Enable act on them
+GATE_SELECTION = set()
+
+
+def apply_gate_selection(fig, panel):
+    """highlight the selected gates in fig (the others dimmed, as plotly does for a selection) and remember, per
+    marker trace, which data_id each point is, so a selection made elsewhere can be patched in (gate_selection_patch)"""
+    panel._marker_ids = []
+    for i, trace in enumerate(fig.data):
+        if trace.mode != 'markers' or trace.customdata is None or len(trace.customdata) == 0:
+            continue
+        ids = [c[1] if c is not None and len(c) > 1 else None for c in trace.customdata]
+        panel._marker_ids.append((i, ids))
+        if GATE_SELECTION:
+            trace.selectedpoints = [j for j, v in enumerate(ids) if v in GATE_SELECTION]
+    return fig
+
+
+def gate_selection_patch(panel):
+    """Patch setting the highlighted points of panel's figure to GATE_SELECTION (no change without known traces)"""
+    from dash import Patch, no_update
+    if not getattr(panel, '_marker_ids', None):
+        return no_update
+    patch = Patch()
+    for i, ids in panel._marker_ids:
+        patch['data'][i]['selectedpoints'] = [j for j, v in enumerate(ids) if v in GATE_SELECTION] if GATE_SELECTION else None
+    return patch
+
+
 def half_spacing(site_x):
     if len(site_x) > 1:
         return site_x.diff().median() / 2

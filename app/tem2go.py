@@ -7,7 +7,7 @@ are averaged into soundings along the track the way Aarhus Workbench processes T
   - a sounding every 10 m of track, within each run
   - per gate, the records within a window around it whose width grows with gate time (trapezoid filter: 10 m at
     10 µs, 15 m at 0.1 ms, 20 m at 1 ms), with records required on both sides of the sounding
-  - the 10 % most extreme values (5 % at each end) left out of the mean (spike filter)
+  - the 15 % most extreme values (7.5 % at each end) left out of the mean (spike filter; Workbench uses 10 %)
   - a gate is disabled (automatic processing; it can be re-enabled by hand) when its relative standard error is
     above STD max - 1 (LM 1.2, HM 1.3), or from where the curve's 2nd log-log derivative leaves +-0.7 (LM) /
     +-0.8 (HM), plus 1 (LM) / 3 (HM) gates before it; non-positive data are disabled too
@@ -24,7 +24,7 @@ import pandas as pd
 DEFAULTS = {
     'sounding_distance': 10.0,                                # m
     'widths': ((1e-5, 10.0), (1e-4, 15.0), (1e-3, 20.0)),    # (gate time [s], averaging width [m])
-    'spike_fraction': 0.10,
+    'spike_fraction': 0.15,   # Workbench's default is 10 %
     'std_max': {0: 1.2, 1: 1.3},
     'std_from': {0: 1e-5, 1: 2e-5},
     'slope_limits': {0: 0.7, 1: 0.8},

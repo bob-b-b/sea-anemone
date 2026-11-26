@@ -101,7 +101,6 @@ app.layout = html.Div([
     dcc.Store(id="starting-model", data={"rho": 10.0,"depth": np.cumsum(np.logspace(0, 1.3, 31)).tolist()}),
     dcc.Store(id='starting-model-selected',data=[]),
     dcc.Store(id='data-buffer',data={"length": 50, "start_site":0}),
-    dcc.Store(id='interpret-export-excluded-sites', data=[], storage_type='memory'),
     dcc.Store(id='table-overview-refresh', data=None),
     dcc.Store(id='map-hover-site', data=None),
     dcc.Store(id='model-3d-camera', data=None),   # last camera of the 3D view (report, export)
@@ -169,6 +168,7 @@ def select_sites(site_ids, move=True):
     window follows sites outside it (scrolling to a single site, centring on several)."""
     site_ids = list(site_ids)
     buf.selected = site_ids
+    GATE_SELECTION.clear()   # new sites: no gates picked yet
     highlighted = site_ids[0] if len(site_ids) == 1 else None
     for panel in [m1, mod1, mod2, dbdt2]:
         panel.highlighted = highlighted
@@ -202,20 +202,30 @@ def map_highlight_patch(site_ids):
     return patch
 
 
+def selected_gate_ids(selected):
+    """data_ids of the gates in a plot's selectedData"""
+    return {p['customdata'][1] for p in (selected or {}).get('points', [])
+            if isinstance(p.get('customdata'), list) and len(p['customdata']) > 2 and p['customdata'][1] is not None}
+
+
 @app.callback(
-    m1.output,
+    m1.output, dbdt2.output, dbdt1.output, rhoa.output,
     Input('sounding', 'selectedData'),
     Input('rhoa', 'selectedData'),
     prevent_initial_call=True
 )
-def show_selected_gates_on_map(sounding_selected, rhoa_selected):
-    # gates picked in the sounding / apparent resistivity plots: mark their sites on the map, without changing
-    # what the plots show (that would drop the selection before it can be disabled)
-    selected = ctx.triggered[0]['value']
-    if m1.dataframe is None or not hasattr(m1, '_layers'):
-        raise PreventUpdate
-    site_ids = sorted({p['customdata'][2] for p in (selected or {}).get('points', []) if len(p.get('customdata') or []) > 2})
-    return map_highlight_patch(site_ids or buf.selected)
+def sync_selected_gates(sounding_selected, rhoa_selected):
+    # gates picked in the sounding / apparent resistivity plot become the selection everywhere: highlighted in the
+    # other plot and the transect (only patched in, so nothing is redrawn and the selection stays), their sites
+    # marked on the map; Disable / Enable then act on exactly these gates
+    GATE_SELECTION.clear()
+    GATE_SELECTION.update(selected_gate_ids(ctx.triggered[0]['value']))
+    source = ctx.triggered_id
+    site_ids = sorted(sesh.data.loc[sesh.data['data_id'].isin(GATE_SELECTION), 'site_id'].unique()) if GATE_SELECTION else buf.selected
+    map_patch = map_highlight_patch(site_ids) if m1.dataframe is not None and hasattr(m1, '_layers') else no_update
+    return (map_patch, gate_selection_patch(dbdt2),
+            gate_selection_patch(dbdt1) if source != 'sounding' else no_update,
+            gate_selection_patch(rhoa) if source != 'rhoa' else no_update)
 
 
 def section_selection_patch(panel):
@@ -228,6 +238,9 @@ def section_selection_patch(panel):
         panel._site_buffer_static_shapes
         + [shape.to_plotly_json() for shape in selection.layout.shapes or ()]
     )
+    # the highlighted gates follow the gate selection (cleared when sites are picked on the map)
+    for i, ids in getattr(panel, '_marker_ids', None) or []:
+        patch['data'][i]['selectedpoints'] = [j for j, v in enumerate(ids) if v in GATE_SELECTION] if GATE_SELECTION else None
     if x_range is not None:
         patch['layout']['xaxis']['range'] = x_range
         patch['layout']['xaxis']['autorange'] = False
@@ -314,13 +327,10 @@ for section_id in [dbdt2.id, mod2.id]:
     Output('table-overview-refresh', 'data', allow_duplicate=True),
     Input("disableButton", "n_clicks"),
     Input("enableButton", "n_clicks"),
-    State("tTEM", "selectedData"),
-    State("sounding", "selectedData"),
-    State("rhoa", "selectedData"),
     State('interpret_layout','color'),
     prevent_initial_call=True,
 )
-def show_value(n1, n2, ttem_selected, sounding_selected, rhoa_selected, interpret_layout_color):
+def show_value(n1, n2, interpret_layout_color):
     if interpret_layout_color == 'primary':
         raise PreventUpdate
     if str(ctx.triggered_id) == 'disableButton':
@@ -328,19 +338,12 @@ def show_value(n1, n2, ttem_selected, sounding_selected, rhoa_selected, interpre
     elif str(ctx.triggered_id) == 'enableButton':
         inuse = True
 
-    if sounding_selected and len(sounding_selected['points'])>0:
-        data_ids = [point['customdata'][1] for point in sounding_selected['points'] if 'customdata' in point]
-    elif rhoa_selected and len(rhoa_selected['points'])>0:
-        data_ids = [point['customdata'][1] for point in rhoa_selected['points'] if 'customdata' in point]        
-    elif ttem_selected and len(ttem_selected['points'])>0:
-        data_ids = [point['customdata'][1] for point in ttem_selected['points'] if 'customdata' in point]
-
-    else:
+    # the gates last selected in any of the three plots (they're highlighted in all of them); taking whichever plot
+    # had a selection, in a fixed order, could act on an old selection left in another plot
+    data_ids = list(GATE_SELECTION)
+    if not data_ids:
         raise PreventUpdate
-    
 
-    # df_data = sesh.data
-    
     for df_data in [sesh.data, dbdt1.dataframe, dbdt2.dataframe, rhoa.dataframe]:
         df_data.loc[df_data['data_id'].isin(data_ids), 'inuse_manual'] = inuse
         df_data['include'] = temframe.include_mask(df_data)
@@ -360,6 +363,7 @@ def update_selection_from_section(selected_data):
     if not site_ids:
         raise PreventUpdate
     select_sites(site_ids, move=False)
+    GATE_SELECTION.update(selected_gate_ids(selected_data))   # highlighted in the sounding plots rendered below too
     return (dbdt1.render(), rhoa.render(), map_selection_patch(), mod1.render(),
             section_selection_patch(mod2), section_selection_patch(dbdt2))
 
@@ -389,6 +393,7 @@ def move_buffer(beginning_clicks, prev_clicks, next_clicks, length):
         buf.step(-1 if trigger == 'prev-buffer' else 1)
     window = buf.window()
     buf.selected = []
+    GATE_SELECTION.clear()
     for panel in [m1, mod1, mod2, dbdt2]:
         panel.highlighted = None
     show_sites(window)
@@ -798,8 +803,6 @@ section_axis_outputs = [
     Input('upload-data', 'contents'),
     State('upload-data', 'filename'),
     State('upload-append', 'value'),
-    State('tem2go-distance', 'value'), State('tem2go-w1', 'value'), State('tem2go-w2', 'value'),
-    State('tem2go-w3', 'value'), State('tem2go-stdlm', 'value'), State('tem2go-stdhm', 'value'),
      running=[
          (Output("upload-data", "disabled"), True, False),
          (Output("data-loading-overlay", "style"), {
@@ -814,7 +817,7 @@ section_axis_outputs = [
      ],
     prevent_initial_call=True
 )
-def upload_file(contents, filenames, append, t_distance, t_w1, t_w2, t_w3, t_stdlm, t_stdhm):
+def upload_file(contents, filenames, append):
     global sesh
     import base64, io, zipfile, tem2go
     if not contents:
@@ -838,12 +841,6 @@ def upload_file(contents, filenames, append, t_distance, t_w1, t_w2, t_w3, t_std
     if not zips and not tem2go_files:
         print('data upload failed: no data file in', filenames)
         return [html.Div("Upload failed: drop .zip files of USF data, or TEM2Go .xyz + .gex files.")] + [no_update] * (n_outputs - 1)
-    number = lambda v, default: float(v) if v not in (None, '') else default
-    tem2go_settings = {
-        'sounding_distance': number(t_distance, 10.),
-        'widths': ((1e-5, number(t_w1, 10.)), (1e-4, number(t_w2, 15.)), (1e-3, number(t_w3, 20.))),
-        'std_max': {0: number(t_stdlm, 1.2), 1: number(t_stdhm, 1.3)},
-    }
 
     # each dropped zip is read on its own (one per day, loop size...) and they are merged into one survey; without
     # 'add to the loaded data' this starts a new project, so nothing of the previous data (lines, models) is kept
@@ -860,7 +857,7 @@ def upload_file(contents, filenames, append, t_distance, t_w1, t_w2, t_w3, t_std
             failed.append(name)
     if tem2go_files:
         try:
-            sesh.merge_upload(*tem2go.from_files(tem2go_files, tem2go_settings))
+            sesh.merge_upload(*tem2go.from_files(tem2go_files))   # tem2go.DEFAULTS processing
             zips.append(('TEM2Go', None))
         except Exception as e:
             print(f'could not read the TEM2Go files: {e}')
