@@ -159,6 +159,39 @@ def axis_label(x_axis):
     return x_axis.replace('_x', '').replace('_', ' ').strip()
 
 
+# axis / colour bar titles, with units, of the quantities a plot can be switched to
+AXIS_TITLES = {
+    'time': 'Time [s]',
+    'gate_id': 'Gate number',
+    'site_id': 'Site ID',
+    'daytime': 'Date and hour [yyyymmddhh]',
+    'distance': 'Distance along survey [m]',
+    'longitude': 'Longitude [°]',
+    'latitude': 'Latitude [°]',
+    'depth': 'Depth [m]',
+    'elevation': 'Elevation [m]',
+    'dbdt': 'dB/dt [V/m²]',
+    'dbdt_syn': 'dB/dt [V/m²]',
+    'misfit': 'Misfit [-]',
+    'doi': 'DOI [m]',
+    'date': 'Date [yyyymmdd]',
+    'gates_used': 'Enabled gates [-]',
+    'resistivity': 'Resistivity [Ω·m]',
+    'conductivity': 'Conductivity [mS/m]',
+}
+
+
+def axis_title(name):
+    """title with unit for an axis showing `name`: 'time' -> 'Time [s]', '_line_1_x' -> 'Distance along line 1 [m]'"""
+    if name.startswith('_line') or name.lower().startswith('line'):
+        return f'Distance along {axis_label(name)} [m]'
+    return AXIS_TITLES.get(name, name)
+
+
+# log axes label decades as 10⁻⁶ (not 1µ), linear axes don't abbreviate thousands (2.025B)
+POWER_TICKS = dict(exponentformat='power', showexponent='all')
+
+
 def gear_maker(id):
     gear = html.Div(
         html.Span(

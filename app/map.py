@@ -41,6 +41,8 @@ custom_template = {
             "showline": True,
             "linecolor": "black",
             "ticks": "outside",
+            "exponentformat": "power",  # 10⁻⁶ rather than 1µ
+            "showexponent": "all",
         },
         "yaxis": {
             "showgrid": True,
@@ -49,6 +51,8 @@ custom_template = {
             "showline": True,
             "linecolor": "black",
             "ticks": "outside",
+            "exponentformat": "power",  # 10⁻⁶ rather than 1µ
+            "showexponent": "all",
         },
     }
 }
@@ -410,18 +414,13 @@ class Map(Panel):
         # selected sites (one clicked, or several selected on the map or in the tTEM section)
         selected = self.buffer.selected if self.buffer is not None else [self.highlighted]
         highlighted_sites = df_plot[df_plot['site_id'].isin(selected)]
-        if not highlighted_sites.empty:
-            highlight_trace = px.scatter_map(highlighted_sites, lat="latitude", lon="longitude",
-                                             custom_data='site_id', zoom=zoom, center=center,
-                                             color_discrete_sequence=[self.settings.buffer_color])
-            highlight_trace.update_traces(marker=dict(size=self.settings.markersize*1.2))
-            fig.add_trace(highlight_trace.data[0])
-        else:
-            fig.add_trace(go.Scattermap(
-                lat=[], lon=[], customdata=[], mode='markers', name='highlight',
-                hoverinfo='skip', showlegend=False,
-                marker=dict(size=self.settings.markersize*1.2, color=self.settings.buffer_color)
-            ))
+        # in the highlight colour: in the buffer colour (white) they were lost among the buffer window's markers
+        fig.add_trace(go.Scattermap(
+            lat=highlighted_sites['latitude'], lon=highlighted_sites['longitude'],
+            customdata=[[s] for s in highlighted_sites['site_id']], mode='markers', name='Selected',
+            showlegend=False, hovertemplate='site %{customdata[0]}<extra></extra>',
+            marker=dict(size=self.settings.markersize*1.2, color=self.settings.highlight_color)
+        ))
         c_layers.append('highlight')
 
         if self.lines is not None:

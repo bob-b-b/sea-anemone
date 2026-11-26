@@ -176,6 +176,33 @@ def map_selection_patch():
     return patch
 
 
+def map_highlight_patch(site_ids):
+    """only the map's highlight markers on site_ids (the selection and the buffer window are unchanged)"""
+    patch = Patch()
+    trace_index = m1._layers.index('highlight')
+    sites = m1.dataframe.loc[m1.dataframe['site_id'].isin(site_ids)]
+    patch['data'][trace_index]['lat'] = sites['latitude'].tolist()
+    patch['data'][trace_index]['lon'] = sites['longitude'].tolist()
+    patch['data'][trace_index]['customdata'] = [[site_id] for site_id in sites['site_id'].tolist()]
+    return patch
+
+
+@app.callback(
+    m1.output,
+    Input('sounding', 'selectedData'),
+    Input('rhoa', 'selectedData'),
+    prevent_initial_call=True
+)
+def show_selected_gates_on_map(sounding_selected, rhoa_selected):
+    # gates picked in the sounding / apparent resistivity plots: mark their sites on the map, without changing
+    # what the plots show (that would drop the selection before it can be disabled)
+    selected = ctx.triggered[0]['value']
+    if m1.dataframe is None or not hasattr(m1, '_layers'):
+        raise PreventUpdate
+    site_ids = sorted({p['customdata'][2] for p in (selected or {}).get('points', []) if len(p.get('customdata') or []) > 2})
+    return map_highlight_patch(site_ids or buf.selected)
+
+
 def section_selection_patch(panel):
     if not hasattr(panel, '_site_buffer_site_x'):
         return no_update

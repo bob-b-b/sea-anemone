@@ -5,7 +5,7 @@ from inversion_panels import MultiInversion, MultiInversionSettings, SimpleInver
 from model import ModelGraph, ModelGraphSettings, ModelSection, ModelSectionSettings
 
 from dash import dash_table, ctx, no_update
-from temframe import include_mask
+from temframe import include_mask, moment_of
 import plotly.io as pio
 
 import numpy as np
@@ -26,6 +26,8 @@ custom_template = {
             "showline": True,
             "linecolor": "black",
             "ticks": "outside",
+            "exponentformat": "power",  # 10⁻⁶ rather than 1µ
+            "showexponent": "all",
         },
         "yaxis": {
             "showgrid": True,
@@ -34,6 +36,8 @@ custom_template = {
             "showline": True,
             "linecolor": "black",
             "ticks": "outside",
+            "exponentformat": "power",  # 10⁻⁶ rather than 1µ
+            "showexponent": "all",
         },
     }
 }
@@ -54,7 +58,7 @@ class dbdtSoundingSettings(PanelSettings):
 
 class dbdtSounding(Panel):
     def add_axis_menus(self, fig):
-        fig.update_layout(xaxis_title=self.settings.x_axis+' ▾',
+        fig.update_layout(xaxis_title=axis_title(self.settings.x_axis)+' ▾',
                           meta={'menus': {'x': axis_menu({'type': f'settings-{self.id}', 'key': 'x_axis'}, ['time', 'gate_id'], self.settings.x_axis)}})
 
     dataframe = None
@@ -79,14 +83,14 @@ class dbdtSounding(Panel):
         # lm_factor = compute_lm_scaling(self.dataframe, self.settings.lm_factor)
         lm_factor = self.settings.lm_factor
         hm_factor = self.settings.hm_factor
-        df_tmp.loc[df_tmp['system_id'] == 0, 'dbdt_syn']  *= lm_factor
-        df_tmp.loc[df_tmp['system_id'] == 0, 'dbdt']      *= lm_factor
-        df_tmp.loc[df_tmp['system_id'] == 1, 'dbdt_syn']  *= hm_factor
-        df_tmp.loc[df_tmp['system_id'] == 1, 'dbdt']      *= hm_factor
+        df_tmp.loc[moment_of(df_tmp) == 0, 'dbdt_syn']  *= lm_factor
+        df_tmp.loc[moment_of(df_tmp) == 0, 'dbdt']      *= lm_factor
+        df_tmp.loc[moment_of(df_tmp) == 1, 'dbdt_syn']  *= hm_factor
+        df_tmp.loc[moment_of(df_tmp) == 1, 'dbdt']      *= hm_factor
         df_tmp.loc[df_tmp['site_id'] == -1, 'include']  = False
         df_tmp.loc[df_tmp['dbdt']<=0, 'dbdt'] = np.nan
 
-        df_tmp['system_id']                                = df_tmp['system_id'].map({0: 'lm', 1: 'hm'})
+        df_tmp['system_id']                                = moment_of(df_tmp).map({0: 'lm', 1: 'hm'})
 
         error_ub,error_lb = 'error_ub', 'error_lb'
         # if True:
@@ -135,7 +139,7 @@ class dbdtSounding(Panel):
             y='dbdt_syn',
             color="system_id",
             line_group="site_id",
-            color_discrete_sequence=[self.settings.lm_color, self.settings.hm_color],
+            color_discrete_map={'lm': self.settings.lm_color, 'hm': self.settings.hm_color},
             # title="dbdt vs time by site_id",
             custom_data=["system_id", "data_id", "site_id"],
             # range_y=[self.settings.dbdt_min, self.settings.dbdt_max]
@@ -163,11 +167,11 @@ class dbdtSounding(Panel):
         # lm_factor = compute_lm_scaling(self.dataframe, self.settings.lm_factor)
         lm_factor = self.settings.lm_factor
         hm_factor = self.settings.hm_factor
-        df_tmp.loc[df_tmp['system_id'] == 0, 'dbdt']      *= lm_factor
-        df_tmp.loc[df_tmp['system_id'] == 1, 'dbdt']      *= hm_factor
+        df_tmp.loc[moment_of(df_tmp) == 0, 'dbdt']      *= lm_factor
+        df_tmp.loc[moment_of(df_tmp) == 1, 'dbdt']      *= hm_factor
         df_tmp.loc[df_tmp['site_id'] == -1, 'include']  = False
 
-        df_tmp['system_id']                                = df_tmp['system_id'].map({0: 'lm', 1: 'hm'})
+        df_tmp['system_id']                                = moment_of(df_tmp).map({0: 'lm', 1: 'hm'})
 
         error_ub,error_lb = 'error_ub', 'error_lb'
         # if True:
@@ -212,7 +216,8 @@ class dbdtSounding(Panel):
             x=self.settings.x_axis,
             y='dbdt',
             color="system_id",
-            color_discrete_sequence=[self.settings.lm_color, self.settings.hm_color],
+            line_group="site_id",   # one curve per sounding; without it the line zig-zagged between soundings
+            color_discrete_map={'lm': self.settings.lm_color, 'hm': self.settings.hm_color},
             # title="dbdt vs time by site_id",
             custom_data=["system_id", "data_id", "site_id"],
             range_y=[self.settings.dbdt_min, self.settings.dbdt_max]
@@ -252,10 +257,9 @@ class dbdtSounding(Panel):
             yaxis_type="log",
             yaxis_range=[self.settings.dbdt_min, self.settings.dbdt_max],
             xaxis_type="log" if self.settings.x_axis == 'time' else "linear",
-            xaxis_title=self.settings.x_axis,
-            # yaxis_title="$\\frac{dB}{dt}$ \\[V / m$^2$\\]",
-            yaxis_title = 'dB/dt [V / m²]',
-            margin={"l": 50, "r": 50, "t": 10, "b": 50},
+            xaxis_title=axis_title(self.settings.x_axis),
+            yaxis_title = 'dB/dt [V/m²]',
+            margin={"l": 75, "r": 50, "t": 10, "b": 50},
             dragmode='select',
             xaxis=dict(
             showline=True,
@@ -376,7 +380,7 @@ class rhoaSounding(dbdtSounding):
         df_tmp.loc[df_tmp['site_id'] == -1, 'include']  = False
 
 
-        df_tmp['system_id']                                = df_tmp['system_id'].map({0: 'lm', 1: 'hm'})
+        df_tmp['system_id']                                = moment_of(df_tmp).map({0: 'lm', 1: 'hm'})
 
         error_ub,error_lb = 'error_ub', 'error_lb'
         # if True:
@@ -429,7 +433,7 @@ class rhoaSounding(dbdtSounding):
         df_tmp['include'] = include_mask(df_tmp)
         df_tmp.loc[df_tmp['site_id'] == -1, 'include']  = False
 
-        df_tmp['system_id']                                = df_tmp['system_id'].map({0: 'lm', 1: 'hm'})
+        df_tmp['system_id']                                = moment_of(df_tmp).map({0: 'lm', 1: 'hm'})
 
         error_ub,error_lb = 'error_ub', 'error_lb'
         # if True:
@@ -480,9 +484,9 @@ class rhoaSounding(dbdtSounding):
             yaxis_type="log",
             yaxis_range=[-1, 2.7],
             xaxis_type="log" if self.settings.x_axis == 'time' else "linear",
-            xaxis_title=self.settings.x_axis,
-            yaxis_title=r"$\rho_a\;[\Omega\,\mathrm{m}]$",
-            margin={"l": 50, "r": 50, "t": 10, "b": 50},
+            xaxis_title=axis_title(self.settings.x_axis),
+            yaxis_title="Apparent resistivity [Ω·m]",
+            margin={"l": 75, "r": 50, "t": 10, "b": 50},
             dragmode='select',
             xaxis=dict(
             showline=True,
@@ -541,6 +545,7 @@ class dbdtSectionSettings(PanelSettings):
     hm_factor: float = 1.0
     x_axis: Literal['daytime', 'site_id', 'longitude', 'latitude', 'distance'] = 'site_id'
     y_axis: str = 'dbdt_syn'
+    moments: Literal['LM and HM', 'LM only', 'HM only'] = 'LM and HM'
     plot_disabled: bool = True
     dbdt_max: float = -3
     dbdt_min: float = -12
@@ -595,11 +600,11 @@ class dbdtSection(Panel):
         # lm_factor = compute_lm_scaling(self.dataframe, self.settings.lm_factor)
         lm_factor = self.settings.lm_factor
         hm_factor = self.settings.hm_factor
-        df_tmp.loc[df_tmp['system_id'] == 0, 'dbdt_syn']  *= lm_factor
-        df_tmp.loc[df_tmp['system_id'] == 0, 'dbdt']      *= lm_factor
-        df_tmp.loc[df_tmp['system_id'] == 1, 'dbdt_syn']  *= hm_factor
-        df_tmp.loc[df_tmp['system_id'] == 1, 'dbdt']      *= hm_factor
-        df_tmp['system_id']                                = df_tmp['system_id'].map({0: 'lm', 1: 'hm'})
+        df_tmp.loc[moment_of(df_tmp) == 0, 'dbdt_syn']  *= lm_factor
+        df_tmp.loc[moment_of(df_tmp) == 0, 'dbdt']      *= lm_factor
+        df_tmp.loc[moment_of(df_tmp) == 1, 'dbdt_syn']  *= hm_factor
+        df_tmp.loc[moment_of(df_tmp) == 1, 'dbdt']      *= hm_factor
+        df_tmp['system_id']                                = moment_of(df_tmp).map({0: 'lm', 1: 'hm'})
 
         x_vals = np.sort(df_tmp[x_axis].unique())
 
@@ -650,7 +655,7 @@ class dbdtSection(Panel):
             y='dbdt_syn',
             color="system_id",
             line_group="gate_id",
-            color_discrete_sequence=[self.settings.lm_color, self.settings.hm_color],
+            color_discrete_map={'lm': self.settings.lm_color, 'hm': self.settings.hm_color},
             custom_data=["system_id", "data_id", "site_id"],
         )
         fig2.update_traces(line_width=1.5)
@@ -710,10 +715,10 @@ class dbdtSection(Panel):
         # lm_factor = compute_lm_scaling(self.dataframe, self.settings.lm_factor)
         lm_factor = self.settings.lm_factor
         hm_factor = self.settings.hm_factor
-        df_tmp.loc[df_tmp['system_id'] == 0, 'dbdt']      *= lm_factor
-        df_tmp.loc[df_tmp['system_id'] == 1, 'dbdt']      *= hm_factor
+        df_tmp.loc[moment_of(df_tmp) == 0, 'dbdt']      *= lm_factor
+        df_tmp.loc[moment_of(df_tmp) == 1, 'dbdt']      *= hm_factor
         df_tmp.loc[df_tmp['site_id'] ==  -1, 'include']  = False
-        df_tmp['system_id']                                = df_tmp['system_id'].map({0: 'lm', 1: 'hm'})
+        df_tmp['system_id']                                = moment_of(df_tmp).map({0: 'lm', 1: 'hm'})
 
         # x_axis = df_tmp[x_axis].unique()#.values
         # if x_axis == 'site_id':
@@ -788,7 +793,7 @@ class dbdtSection(Panel):
             y='dbdt',
             line_group="gate_id",
             color="system_id",
-            color_discrete_sequence=[self.settings.lm_color, self.settings.hm_color],
+            color_discrete_map={'lm': self.settings.lm_color, 'hm': self.settings.hm_color},
             title="dbdt vs time by site_id",
             custom_data=["system_id", "data_id", "site_id"],
         )
@@ -846,10 +851,10 @@ class dbdtSection(Panel):
         # lm_factor = compute_lm_scaling(self.dataframe, self.settings.lm_factor)
         lm_factor = self.settings.lm_factor
         hm_factor = self.settings.hm_factor
-        df_tmp.loc[df_tmp['system_id'] == 0, 'dbdt']      *= lm_factor
-        df_tmp.loc[df_tmp['system_id'] == 1, 'dbdt']      *= hm_factor
+        df_tmp.loc[moment_of(df_tmp) == 0, 'dbdt']      *= lm_factor
+        df_tmp.loc[moment_of(df_tmp) == 1, 'dbdt']      *= hm_factor
         df_tmp.loc[df_tmp['site_id'] ==  -1, 'include']  = False
-        df_tmp['system_id']                                = df_tmp['system_id'].map({0: 'lm', 1: 'hm'})
+        df_tmp['system_id']                                = moment_of(df_tmp).map({0: 'lm', 1: 'hm'})
 
         error_ub,error_lb = 'error_ub', 'error_lb'
         if True:
@@ -885,7 +890,7 @@ class dbdtSection(Panel):
         #     y='dbdt',
         #     line_group="site_id",
         #     color="system_id",
-        #     color_discrete_sequence=[self.settings.lm_color, self.settings.hm_color],
+        #     color_discrete_map={'lm': self.settings.lm_color, 'hm': self.settings.hm_color},
         #     title="dbdt vs time by site_id",
 
         return fig
@@ -907,6 +912,10 @@ class dbdtSection(Panel):
                 self.dataframe = sesh.data.copy()
             x_min = None
             x_max = None
+        # LM / HM only (gear menu): hiding a moment through the legend left the other moment's data and range
+        moment = moment_of(self.dataframe)
+        show = {'LM and HM': (0, 1), 'LM only': (0,), 'HM only': (1,)}.get(self.settings.moments, (0, 1))
+        self.dataframe = self.dataframe[moment.isin(show)]
         site_x = site_positions(self.dataframe, x_axis)
         self._site_buffer_site_x = site_x
         if len(site_x) == 0:
@@ -927,13 +936,15 @@ class dbdtSection(Panel):
         else:
             fig = self.observed_only()
 
-        vals = np.abs(self.dataframe["dbdt"].values)
+        # y range of the moments shown, with their LM/HM factors applied
+        factor = np.where(moment_of(self.dataframe) == 0, self.settings.lm_factor, self.settings.hm_factor)
+        vals = np.abs(self.dataframe["dbdt"].values * factor)
         vals = vals[np.isfinite(vals) & (vals > 0)]
 
         if len(vals) > 0:
             logvals = np.log10(vals)
             ymin = np.floor(logvals.min()) - 0.2
-            ymax = np.ceil(logvals.max()) + 0.2 + np.log10(self.settings.lm_factor)
+            ymax = np.ceil(logvals.max()) + 0.2
         else:
             ymin, ymax = -12, -3
 
@@ -943,8 +954,9 @@ class dbdtSection(Panel):
         fig.update_layout(
             yaxis_type="log",
             yaxis_range=[self.settings.dbdt_min, self.settings.dbdt_max],
-            yaxis_title="dB/dt [V / m²]",
-            margin={"l": 55, "r": 120, "t": 10, "b": 50, "autoexpand": False},
+            yaxis_title="dB/dt [V/m²]",
+            # same left/right margins as the model section, so the two sections line up
+            margin={"l": 75, "r": 120, "t": 30, "b": 50, "autoexpand": False},
             dragmode='select',
             xaxis=dict(
             showline=True,
@@ -960,7 +972,8 @@ class dbdtSection(Panel):
                 fixedrange=True
             ))
         fig.update_layout(
-            legend=dict(x=1.01, y=0.95,xanchor="left",yanchor="top",bgcolor="rgba(255,255,255,0.8)"),
+            # above the plot, in one row: on the right it covered the last sites when the panel is narrow
+            legend=dict(orientation='h', x=1, y=1, xanchor="right", yanchor="bottom", bgcolor="rgba(255,255,255,0)"),
             modebar=dict(add=['lasso'], remove=['zoomIn', 'zoomOut', 'toImage', 'plotly-logomark', 'autoScale', 'resetScale2d'])
         )
         if x_min is not None and x_max is not None:
@@ -973,8 +986,10 @@ class dbdtSection(Panel):
     def add_axis_menus(self, fig, x_axis):
         menus = {'x': section_x_menu(),
                  'y': axis_menu({'type': f'settings-{self.id}', 'key': 'y_axis'}, [('dB/dt', 'dbdt_syn'), ('gate id', 'gate_id')], self.settings.y_axis)}
-        fig.update_layout(xaxis_title=axis_label(x_axis)+' ▾', yaxis_title=(fig.layout.yaxis.title.text or '')+' ▾',
+        fig.update_layout(xaxis_title=axis_title(x_axis)+' ▾', yaxis_title=axis_title(self.settings.y_axis)+' ▾',
                           meta={**site_lookup(self.dataframe, x_axis), 'menus': menus})
+        if x_axis == 'daytime':
+            fig.update_xaxes(tickformat='d')
 
 @nosj
 class AutoProcessing(PanelSettings):
