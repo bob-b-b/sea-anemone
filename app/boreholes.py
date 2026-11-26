@@ -170,12 +170,20 @@ def section_traces(boreholes, colors, positions, width, y_axis):
         surface = layers['elevation'].iloc[0]
         for _, layer in layers.iterrows():
             y0, y1 = (layer['top'], layer['bottom']) if y_axis == 'depth' else (surface - layer['top'], surface - layer['bottom'])
+            color = colors.get(layer['description'], 'lightgrey')
+            # the box itself is only drawn (as in the earlier version): a hover on a fill comes without a position
+            # or customdata, and its label takes the black outline's colour
             traces.append(go.Scatter(
                 x=[x - width / 2, x + width / 2, x + width / 2, x - width / 2, x - width / 2],
-                y=[y0, y0, y1, y1, y0], mode='lines', fill='toself', fillcolor=colors.get(layer['description'], 'lightgrey'),
-                line=dict(color='black', width=0.8), showlegend=False, name=f'BH {bh_id}',
-                customdata=[f'BH:{bh_id}'] * 5, hoveron='points+fills',
-                hovertemplate=f"<b>Borehole {bh_id}</b><br>{layer['top']:g}-{layer['bottom']:g} m: {layer['description']}<extra></extra>"))
+                y=[y0, y0, y1, y1, y0], mode='lines', fill='toself', fillcolor=color,
+                line=dict(color='black', width=0.8), showlegend=False, name=f'BH {bh_id}', hoverinfo='skip'))
+            # hover and click: an invisible marker in the middle of the layer
+            traces.append(go.Scatter(
+                x=[x], y=[(y0 + y1) / 2], mode='markers', marker=dict(size=26, color='rgba(0,0,0,0)'),
+                showlegend=False, name=str(layer['description']), customdata=[f'BH:{bh_id}'],
+                hoverlabel=dict(bgcolor='white', bordercolor=color, font=dict(color='black')),
+                hovertemplate=(f"<b>BH: {bh_id}</b><br>{layer['description']}<br>"
+                               f"Depth: {layer['top']:g}-{layer['bottom']:g} m<extra></extra>")))
         labels.append(dict(x=x, y=0 if y_axis == 'depth' else surface, text=f'<b>{bh_id}</b>', showarrow=False,
                            yshift=10, yanchor='bottom', font=dict(size=10), bgcolor='rgba(255,255,255,0.8)'))
     return traces, labels

@@ -33,6 +33,9 @@ class Model3DSettings(PanelSettings):
     show_mean_res_layer: bool = field(default=False, metadata={'title': 'Show mean res layer (map interval)'})
     show_satellite_map: bool = field(default=False, metadata={'title': 'Show satellite map'})
     satellite_map_zoom: int = field(default=15, metadata={'title': 'Satellite map detail (zoom)'})
+    # moves the image up (+) or down (-) from the lowest site, in metres of elevation (scaled with the exaggeration)
+    satellite_map_height_offset: float = field(default=0.0, metadata={'title': 'Satellite map height offset [m]'})
+    satellite_map_resolution: int = field(default=400, metadata={'title': 'Satellite map resolution [px]'})
     show_legend: bool = field(default=False, metadata={'title': 'Show legend'})
 
 
@@ -246,19 +249,21 @@ class Model3D(Panel):
         lat0, lat1 = df['latitude'].min(), df['latitude'].max()
         lon0, lon1 = df['longitude'].min(), df['longitude'].max()
         pad_lat, pad_lon = max((lat1 - lat0) * 0.15, 0.001), max((lon1 - lon0) * 0.15, 0.001)
-        key = (round(lat0, 4), round(lat1, 4), round(lon0, 4), round(lon1, 4), int(self.settings.satellite_map_zoom))
+        pixels = int(min(max(float(self.settings.satellite_map_resolution or 400), 50), 800))   # capped: the browser
+        key = (round(lat0, 4), round(lat1, 4), round(lon0, 4), round(lon1, 4), int(self.settings.satellite_map_zoom), pixels)
         if key not in self._texture_cache:
-            texture = self.texture(lat0 - pad_lat, lat1 + pad_lat, lon0 - pad_lon, lon1 + pad_lon, key[-1])
+            texture = self.texture(lat0 - pad_lat, lat1 + pad_lat, lon0 - pad_lon, lon1 + pad_lon, key[-2], pixels)
             if texture is None:
                 return None
             self._texture_cache = {key: texture}
         xs, ys, idx, colorscale = self._texture_cache[key]
         level = df['elevation'].min() if z_mode == 'elevation' else 0.
+        level += float(self.settings.satellite_map_height_offset or 0.) * getattr(self, '_ve', 1.)
         return go.Surface(x=xs, y=ys, z=np.full((len(ys), len(xs)), level), surfacecolor=idx, colorscale=colorscale,
                           cmin=0, cmax=255, showscale=False, hoverinfo='skip', lighting=dict(ambient=1.0, diffuse=0.0, specular=0.0),
                           name='satellite', showlegend=False)
 
-    def texture(self, lat0, lat1, lon0, lon1, zoom):
+    def texture(self, lat0, lat1, lon0, lon1, zoom, pixels=None):
         import requests
         from PIL import Image
 
@@ -287,7 +292,7 @@ class Model3D(Panel):
                     continue
         if not got:
             return None
-        w = min(self._TEXTURE_PIXELS, image.width)
+        w = min(pixels or self._TEXTURE_PIXELS, image.width)
         small = image.resize((w, max(1, round(w * image.height / image.width)))).convert('P', palette=Image.ADAPTIVE, colors=256)
         palette = small.getpalette()[:768]
         colorscale = [[i / 255., f'rgb({palette[3*i]},{palette[3*i+1]},{palette[3*i+2]})'] for i in range(256)]
