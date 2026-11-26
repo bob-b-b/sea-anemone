@@ -105,6 +105,11 @@ app.layout = html.Div([
     dcc.Store(id='map-hover-site', data=None),
     dcc.Store(id='model-3d-camera', data=None),   # last camera of the 3D view (report, export)
     dcc.Store(id='export-request', data=None),
+    # Alt / Ctrl+Alt + click on the model section (compare_windows.py)
+    dcc.Store(id='compare-click', data=None),
+    dcc.Store(id='section-plain-click', data=None),
+    dcc.Store(id='compare-state', data=None),
+    html.Div(id='compare-window-container', children=[]),
     dbc.Modal([
         dbc.ModalHeader(dbc.ModalTitle(id='borehole-compare-title')),
         dbc.ModalBody(dcc.Graph(id='borehole-compare-graph', style={'height': '65vh'})),
@@ -148,6 +153,9 @@ app.layout = html.Div([
 
 for panel in panels:
     panel.add_callbacks(app)
+
+import compare_windows
+compare_windows.add_callbacks(app, mod2)
 
 
 
@@ -232,7 +240,7 @@ def section_selection_patch(panel):
     if not hasattr(panel, '_site_buffer_site_x'):
         return no_update
     selection = go.Figure()
-    x_range = apply_site_buffer(selection, panel._site_buffer_site_x, panel.buffer)
+    x_range = apply_site_buffer(selection, panel._site_buffer_site_x, panel.buffer, getattr(panel, 'zoom_to_buffer', True))
     patch = Patch()
     patch['layout']['shapes'] = (
         panel._site_buffer_static_shapes
@@ -421,6 +429,7 @@ def refresh_map_sites(*_):
     prevent_initial_call=True
 )
 def update_model_on_review(_, invert_color):
+    mod2.zoom_to_buffer = True
     mod2.dataframe = sesh.models.copy() if sesh.models is not None else None
     mod1.dataframe = sesh.models.copy() if sesh.models is not None else None
     return mod2.render(), mod1.render()
@@ -432,6 +441,7 @@ def update_model_on_review(_, invert_color):
     prevent_initial_call=True
 )
 def update_model_on_interpret(_, invert_color):
+    mod2.zoom_to_buffer = False   # the whole line / survey: no buffer paging in Interpret
     mod2.dataframe = sesh.models.copy() if sesh.models is not None else None
     return mod2.render()
 
@@ -585,11 +595,12 @@ def upload_borehole(contents, use_borehole, filename):
     Output('borehole-compare-title', 'children'),
     Output('borehole-compare-graph', 'figure'),
     Input('map', 'clickData'),
-    Input('model_section', 'clickData'),
+    Input('section-plain-click', 'data'),
     prevent_initial_call=True,
 )
 def compare_borehole(map_click, section_click):
-    # a click on a borehole (map marker or section column; their customdata is 'BH:<id>') opens the comparison
+    # a click on a borehole (map marker or section column; their customdata is 'BH:<id>') opens the comparison;
+    # section clicks come without Alt (Alt / Ctrl+Alt clicks open the floating windows instead, compare_windows.py)
     import boreholes
     click = ctx.triggered[0]['value']
     if not click or not click.get('points') or getattr(sesh, 'boreholes', None) is None:
@@ -965,6 +976,7 @@ def update_layout(model,
 
     button_id = ctx.triggered[0]['prop_id'].split('.')[0]
     is_interpret = (button_id == 'interpret_layout')
+    mod2.zoom_to_buffer = not is_interpret
 
     colors = {
         "upload_layout":    'secondary',
@@ -1128,26 +1140,19 @@ def handle_url_hash(url_hash, model):
     res[-1] = ''
     return res
 
-# import signal
-# @app.server.route("/shutdown", methods=["POST"])
-# def shutdown():
-#     print('closing app, saving data to zip...')
-#     sesh.save()    
-#     os.kill(os.getpid(), signal.SIGINT)  # Send a signal to the process to terminate
-
-
 if __name__ == "__main__":
+    if os.environ.get('ANEMONE_KEEP_RUNNING', '0') != '1':
+        import lifecycle
+        lifecycle.install(app.server)   # stop when the browser window is closed
     try:
         # Dash's in-browser error display stays on. The code reloader is opt-in (set ANEMONE_RELOAD=1): it starts a
         # second Python process that imports torch again, and without the watchdog package it polls every imported
         # file (thousands, with torch and plotly) about once a second, which made starting the app slow.
         reload = os.environ.get('ANEMONE_RELOAD', '0') == '1'
-        app.run(port=8050, debug=True, use_reloader=reload, dev_tools_hot_reload=reload)
+        app.run(port=int(os.environ.get('ANEMONE_PORT', 8050)), debug=True, use_reloader=reload, dev_tools_hot_reload=reload)
     except Exception as e:
         print(f"Error running app: {e}")
     finally:
-        print('closing app, saving data to zip...')
-        # sesh.save()
-        # os.kill(os.getpid(), signal.SIGINT)  # Send a signal to the process to terminate
+        print('Sea Anemone stopped.')
 
 #start msedge --app=http://127.0.0.1:8050/

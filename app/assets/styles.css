@@ -16,6 +16,28 @@
     box-sizing: border-box;
 }
 
+/* sounding / comparison windows of the model section (compare_windows.py, assets/compare_windows.js) */
+.compare-window {
+    position: fixed;
+    z-index: 3000;
+    background: white;
+    border: 1px solid #999;
+    border-radius: 6px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+    overflow: hidden;
+}
+.compare-window .window-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 36px;
+    padding: 0 10px;
+    background: #f1f3f5;
+    border-bottom: 1px solid #ddd;
+    cursor: move;
+    user-select: none;
+}
+
 /* #clickable-paragraph:hover {
     color: blue; /* Change text color on hover */
     text-decoration: underline; /* Add underline to mimic hyperlink */

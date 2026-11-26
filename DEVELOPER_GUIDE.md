@@ -159,6 +159,10 @@ Then reinstall dependencies (step 3) and rebuild installer (step 6).
 importing torch) and kept polling every imported file. To have the server restart on code changes, set
 `ANEMONE_RELOAD=1` before starting it (PowerShell: `$env:ANEMONE_RELOAD = '1'; python app\app.py`).
 
+The server stops by itself when its browser window is closed (`app/lifecycle.py`: the page posts `/heartbeat`
+every 5 s and `/bye` when it closes; a reload or another open tab keeps it running). Set `ANEMONE_KEEP_RUNNING=1`
+to keep it running without a browser, and `ANEMONE_PORT` to use another port than 8050.
+
 ## Optional Performance Benchmarks
 
 Install the development dependencies and run the opt-in benchmarks from the repository root:

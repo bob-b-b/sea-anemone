@@ -279,6 +279,7 @@ class ModelSection(Panel):
     buffer_start = 0
     buffer: SiteBuffer = None
     mean_res_interval: tuple = None
+    zoom_to_buffer: bool = True   # False in Interpret
     def __init__(self, **kwargs):
         settings = kwargs.pop('settings', ModelSectionSettings(id='model_section'))
         settings.radius=100.
@@ -482,7 +483,8 @@ class ModelSection(Panel):
         site_x = site_positions(df, x_axis)
         self._site_buffer_site_x = site_x
         self.add_boreholes(fig, df, sec, x_axis, y_axis)
-        apply_site_buffer(fig, site_x, self.buffer)
+        # QC pages through the sites with the buffer window; Interpret (no buffer paging) shows the whole line / survey
+        apply_site_buffer(fig, site_x, self.buffer, self.zoom_to_buffer)
 
         # y: always set explicitly (depth down, elevation up), down to a little below the deepest DOI
         fig.update_layout(yaxis_range=sec['y_range'], yaxis_autorange=False)   # not update_yaxes: that also sets the misfit axis
@@ -499,7 +501,7 @@ class ModelSection(Panel):
             hovermode='x',
             # keeps the user's zoom when the section is redrawn for something else (mean-res depth on the map,
             # colours...); a new buffer window or axis still sets the range
-            uirevision=f'{x_axis}-{y_axis}',
+            uirevision=f'{x_axis}-{y_axis}-{"window" if self.zoom_to_buffer else "all"}',
             meta={**site_lookup(df, x_axis), 'menus': self.axis_menus()},
         )
         if x_axis == 'daytime':

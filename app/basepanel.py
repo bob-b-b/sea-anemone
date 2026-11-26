@@ -134,15 +134,16 @@ def half_spacing(site_x):
     return pd.Timedelta(seconds=30) if pd.api.types.is_datetime64_any_dtype(site_x) else 0.5
 
 
-def apply_site_buffer(fig, site_x, buffer):
-    """zoom a section figure to the buffer window and outline the selected sites (dotted, one box per run of
-    neighbouring sites); site_x as from site_positions. Returns the x range, or None if no window sites are on the plot."""
+def apply_site_buffer(fig, site_x, buffer, zoom=True):
+    """zoom a section figure to the buffer window (unless not zoom) and outline the selected sites (dotted, one box per
+    run of neighbouring sites); site_x as from site_positions. Returns the x range, or None if no window sites are on
+    the plot or not zoomed."""
     if buffer is None or len(site_x) == 0:
         return None
     dx = half_spacing(site_x)
     in_view = site_x[site_x.index.isin(buffer.window())]
     xrange = None
-    if len(in_view):
+    if zoom and len(in_view):
         xrange = [in_view.iloc[0] - dx, in_view.iloc[-1] + dx]
         fig.update_xaxes(range=xrange, autorange=False)
     pos = np.flatnonzero(site_x.index.isin(buffer.selected))
