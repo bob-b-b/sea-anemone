@@ -57,3 +57,44 @@ def test_borehole_sites_summarises_each_borehole():
     sites = boreholes.borehole_sites(boreholes.read_bor(BOR)).set_index('bh_id')
     assert sites.loc['B1', 'depth'] == 31.2
     assert np.isclose(sites.loc['B1', 'elevation'], 25.3)
+
+
+DUPLICATE = """
+$BOREHOLE
+BoreholeNo=F1
+XUTM=541919.66
+YUTM=1358939.14
+Elevation=596
+UTMZone=37
+Top Bottom LayerDescription RockType
+0 2 "top soil" Tops
+
+$BOREHOLE
+BoreholeNo=F1
+XUTM=534355.87
+YUTM=1358945.93
+Elevation=582
+UTMZone=37
+Top Bottom LayerDescription RockType
+0 2 "top soil" Tops
+2 69 "granite" Fres
+"""
+
+
+def test_the_same_name_twice_keeps_both_boreholes():
+    sites = boreholes.borehole_sites(boreholes.read_bor(DUPLICATE)).set_index('bh_id')
+    assert list(sites.index) == ['F1', 'F1 (2)']
+    assert sites.loc['F1', 'depth'] == 2 and sites.loc['F1 (2)', 'depth'] == 69
+
+
+def test_location_check_points_to_the_right_utm_zone():
+    import utm
+    bh = boreholes.read_bor(DUPLICATE)
+    text, far = boreholes.location_check(bh)
+    assert not far and 'UTM zone 37' in text
+    # soundings where the boreholes would be in zone 34
+    lat, lon = utm.to_latlon(bh['x'].values, bh['y'].values, 34, northern=True)
+    text, far = boreholes.location_check(bh, lat, lon)
+    assert far and 'UTMZone=34' in text
+    _, far = boreholes.location_check(bh, bh['latitude'].values, bh['longitude'].values)
+    assert not far

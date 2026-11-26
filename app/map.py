@@ -345,8 +345,29 @@ class Map(Panel):
         self.dataframe = data
         self.layer_order=['tif', 'meanres', 'buffer', 'sites', 'nodata', 'highlight', 'boreholes', 'lines']
 
+    def boreholes_only_render(self, bh):
+        """the map before any soundings are loaded: just the boreholes, fitted into view"""
+        import boreholes
+        sites = boreholes.borehole_sites(bh)
+        lat, lon = sites['latitude'].astype(float), sites['longitude'].astype(float)
+        center = dict(lat=float(lat.mean()), lon=float(lon.mean()))
+        span = max(np.ptp(lat), np.ptp(lon) * np.cos(np.radians(center['lat'])), 1e-3)
+        fig = go.Figure(boreholes.map_trace(bh, size=max(self.settings.markersize, 10)))
+        fig.update_layout(map=dict(center=center, zoom=float(np.clip(np.log2(360. / span) - 1.5, 1, 16))),
+                          map_style='white-bg', map_layers=[{'below': 'traces', 'sourcetype': 'raster',
+                                                             'source': ['https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}']}],
+                          margin=dict(r=0, t=0, l=0, b=0), showlegend=False,
+                          modebar=dict(remove=['zoomIn', 'zoomOut', 'lasso', 'toImage', 'plotly-logomark']), dragmode='pan')
+        self._layers = ['boreholes']
+        return fig
+
     def render(self):
-        if self.dataframe is None: return self.empty_render()
+        if self.dataframe is None:
+            from __main__ import sesh
+            bh = getattr(sesh, 'boreholes', None)
+            if self.show_boreholes and bh is not None and len(bh):
+                return self.boreholes_only_render(bh)
+            return self.empty_render()
         df_plot = self.dataframe
         if 'site_id' in df_plot.columns:
             df_plot = df_plot[df_plot['site_id'] != -1]

@@ -31,13 +31,17 @@ def read_bor(text):
     """table of all borehole layers in the text of a .bor file (see the module docstring); raises ValueError when
     nothing could be read"""
     import utm
-    rows, problems = [], []
+    rows, problems, seen = [], [], {}
     for i, block in enumerate(b.strip() for b in re.split(r'(?=BoreholeNo\s*=)', text) if 'BoreholeNo' in b):
         def field(name):
             m = re.search(rf'^\s*{name}\s*=\s*(.*?)\s*$', block, flags=re.M | re.I)
             return m.group(1).strip() if m else None
         try:
             bh_id = field('BoreholeNo')
+            # the same name twice (two boreholes): the later ones get ' (2)', ' (3)'... so neither is lost
+            seen[bh_id] = seen.get(bh_id, 0) + 1
+            if seen[bh_id] > 1:
+                bh_id = f'{bh_id} ({seen[bh_id]})'
             x, y, elevation = float(field('XUTM')), float(field('YUTM')), float(field('Elevation') or 0)
             zone_text = (field('UTMZone') or '').upper()
             zone = int(re.match(r'\d+', zone_text).group()) if re.match(r'\d+', zone_text) else None
@@ -67,6 +71,47 @@ def read_bor(text):
     if problems:
         print('boreholes skipped:', problems)
     return pd.DataFrame(rows, columns=COLUMNS)
+
+
+def _distance_km(lat1, lon1, lat2, lon2):
+    """great-circle distances [km] between each point 1 and each point 2 (len1, len2)"""
+    p1, p2 = np.radians(np.c_[lat1, lon1]), np.radians(np.c_[lat2, lon2])
+    dlat = p1[:, None, 0] - p2[None, :, 0]
+    dlon = p1[:, None, 1] - p2[None, :, 1]
+    a = np.sin(dlat / 2) ** 2 + np.cos(p1[:, None, 0]) * np.cos(p2[None, :, 0]) * np.sin(dlon / 2) ** 2
+    return 6371. * 2 * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
+
+
+def location_check(boreholes, site_lat=None, site_lon=None, far_km=30.):
+    """
+    Where the boreholes are, as a sentence for the user, and a warning when most of them are far (> far_km) from the
+    soundings, with the UTM zone that would put them among the soundings if there is one: a wrong UTMZone in the
+    .bor file moves boreholes by hundreds of km (6° of longitude per zone).
+    """
+    import utm
+    sites = borehole_sites(boreholes)
+    lat, lon = sites['latitude'].astype(float).values, sites['longitude'].astype(float).values
+    text = f'They are around {lat.mean():.3f}°N, {lon.mean():.3f}°E (UTM zone {int(boreholes["utm_zone"].iloc[0])}).'
+    if site_lat is None or len(site_lat) == 0:
+        return text, False
+    site_lat, site_lon = np.asarray(site_lat, float), np.asarray(site_lon, float)
+    nearest = _distance_km(lat, lon, site_lat, site_lon).min(axis=1)
+    if np.median(nearest) <= far_km:
+        return text, False
+    warning = f'{text} Most of them are more than {far_km:g} km from the soundings (median {np.median(nearest):.0f} km).'
+    first = boreholes.drop_duplicates('bh_id')
+    zone0 = int(first['utm_zone'].iloc[0])
+    for zone in sorted(range(max(1, zone0 - 6), min(60, zone0 + 6) + 1), key=lambda z: abs(z - zone0)):
+        if zone == zone0:
+            continue
+        try:
+            la, lo = utm.to_latlon(first['x'].values, first['y'].values, zone, northern=(first['hemisphere'].iloc[0] != 'S'), strict=False)
+        except Exception:
+            continue
+        if np.median(_distance_km(la, lo, site_lat, site_lon).min(axis=1)) <= far_km:
+            warning += f' With UTMZone={zone} they would lie among the soundings: check the UTMZone in the .bor file.'
+            break
+    return warning, True
 
 
 def rock_colors(boreholes):

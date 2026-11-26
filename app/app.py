@@ -625,7 +625,14 @@ def upload_borehole(contents, use_borehole, filename):
             return html.Div(f'Could not read {filename}: {e}', style={'color': '#b02a37'}), no_update, no_update
         ids = boreholes.borehole_sites(sesh.boreholes)['bh_id'].tolist()
         message = f"{len(ids)} borehole(s) loaded from {filename}: {', '.join(map(str, ids[:20]))}{' ...' if len(ids) > 20 else ''}"
-    return (html.Div(message), m1.render() if m1.dataframe is not None else no_update,
+        # where they are, and a warning (with the likely right UTM zone) when they are far from the soundings
+        site = sesh.site if sesh.data is not None and sesh.site is not None else None
+        where, far = boreholes.location_check(sesh.boreholes, None if site is None else site['latitude'].values,
+                                              None if site is None else site['longitude'].values)
+        message = html.Div([html.Div(message), html.Div(where, style={'color': '#b02a37' if far else '#555',
+                                                                       'fontWeight': 600 if far else 'normal'})])
+    # without soundings the map shows the boreholes on their own
+    return (message if isinstance(message, html.Div) else html.Div(message), m1.render(),
             mod2.render() if mod2.dataframe is not None else no_update)
 
 
