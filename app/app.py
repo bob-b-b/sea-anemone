@@ -44,10 +44,14 @@ app.title = "Sea Anemone"
 docs_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'docs', 'build', 'html'))
 
 
+MAX_RECENT_SESSIONS = 10
 if os.path.exists(session_tracker):
     with open(session_tracker, 'rt') as f:
-        session_files = [x.strip() for x in f.readlines() if os.path.exists(x.strip())]
-    session_files = list(set(session_files))
+        session_files = [x.strip() for x in f.readlines() if x.strip()]
+    # most recent last in the file; keep the latest few that still exist (the list only ever grew)
+    session_files = list(dict.fromkeys(reversed(session_files)))[:MAX_RECENT_SESSIONS * 3]
+    session_files = [x for x in session_files if os.path.exists(x)][:MAX_RECENT_SESSIONS]
+    session_files.reverse()
 
 else:
     session_files = []
@@ -916,7 +920,11 @@ def handle_url_hash(url_hash, model):
 
 if __name__ == "__main__":
     try:
-        app.run(port=8050, debug=True, dev_tools_hot_reload=True)
+        # Dash's in-browser error display stays on. The code reloader is opt-in (set ANEMONE_RELOAD=1): it starts a
+        # second Python process that imports torch again, and without the watchdog package it polls every imported
+        # file (thousands, with torch and plotly) about once a second, which made starting the app slow.
+        reload = os.environ.get('ANEMONE_RELOAD', '0') == '1'
+        app.run(port=8050, debug=True, use_reloader=reload, dev_tools_hot_reload=reload)
     except Exception as e:
         print(f"Error running app: {e}")
     finally:

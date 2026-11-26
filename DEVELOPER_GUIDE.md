@@ -153,6 +153,12 @@ Then reinstall dependencies (step 3) and rebuild installer (step 6).
 - **JavaScript**: Edit `app/assets/script.js`
 - **Main Logic**: Edit `app/app.py`
 
+## Code Reloading While Developing
+
+`app.py` starts without Flask's code reloader, which doubled the start-up time (a second Python process
+importing torch) and kept polling every imported file. To have the server restart on code changes, set
+`ANEMONE_RELOAD=1` before starting it (PowerShell: `$env:ANEMONE_RELOAD = '1'; python app\app.py`).
+
 ## Optional Performance Benchmarks
 
 Install the development dependencies and run the opt-in benchmarks from the repository root:
