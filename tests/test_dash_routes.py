@@ -47,8 +47,9 @@ def test_dash_root_and_layout_routes(monkeypatch):
     assert layout.status_code == 200
     assert b"flex-layout" in layout.data
     assert b"table-overview-source" in layout.data
-    assert b"Input measurements" in layout.data
-    assert b"Inversion results" in layout.data
+    # only the sites table is offered
+    assert b"Input measurements" not in layout.data
+    assert b"report-busy-overlay" in layout.data
     assert b"data-loading-overlay" in layout.data
     assert b"inversion-loading-overlay" in layout.data
     assert b"inv-timer" in layout.data

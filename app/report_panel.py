@@ -226,7 +226,9 @@ class ReportPanel(Panel):
             State('model-3d-camera', 'data'),
             running=[(Output('report-generate-button', 'disabled'), True, False),
                      (Output('report-preview-button', 'disabled'), True, False),
-                     (Output('report-progress-poll', 'disabled'), False, True)],
+                     (Output('report-progress-poll', 'disabled'), False, True),
+                     # the whole app is covered (nothing can be clicked) until the report is written
+                     (Output('report-busy-overlay', 'style'), BUSY_SHOWN, BUSY_HIDDEN)],
             prevent_initial_call=True,
         )
         def generate(_, order, markersize, zoom_offset, camera):
@@ -249,9 +251,31 @@ class ReportPanel(Panel):
 
         @app.callback(
             Output('report-generate-status', 'children', allow_duplicate=True),
+            Output('report-busy-label', 'children'),
             Input('report-progress-poll', 'n_intervals'),
             prevent_initial_call=True,
         )
         def show_progress(_):
             p = report.REPORT_PROGRESS
-            return p['label'] if p['done'] is False else no_update
+            if p['done'] is not False:
+                raise PreventUpdate
+            return p['label'], p['label']
+
+
+def busy_overlay():
+    """full-window cover shown while the report is generated (in the app layout, so it covers everything)"""
+    return html.Div([
+        html.Div([
+            html.Div(className='spinner-border text-primary', role='status', style={'width': '3rem', 'height': '3rem'}),
+            html.Div('Generating the report…', style={'marginTop': '14px', 'fontWeight': 600, 'fontSize': '18px'}),
+            html.Div('Preparing figures...', id='report-busy-label', style={'marginTop': '6px', 'color': '#555'}),
+            html.Div('This can take a minute or two; the app is locked until it is done.',
+                     style={'marginTop': '10px', 'fontSize': '13px', 'color': '#777'}),
+        ], style={'background': 'white', 'padding': '28px 40px', 'borderRadius': '10px', 'textAlign': 'center',
+                  'boxShadow': '0 8px 30px rgba(0,0,0,0.3)'}),
+    ], id='report-busy-overlay', style=BUSY_HIDDEN)
+
+
+BUSY_HIDDEN = {'display': 'none'}
+BUSY_SHOWN = {'position': 'fixed', 'inset': 0, 'zIndex': 10000, 'display': 'flex', 'alignItems': 'center',
+              'justifyContent': 'center', 'background': 'rgba(0,0,0,0.35)', 'cursor': 'wait'}

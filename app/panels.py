@@ -1342,14 +1342,13 @@ class TableOverview(Panel):
 
     def initialize(self):
         return html.Div([
+            # only the sites table is shown (the per-gate and per-layer tables were too long to be of use); the
+            # selector stays, hidden, should the other tables come back
             dcc.Tabs(
                 id='table-overview-source',
                 value='sites',
-                children=[
-                    dcc.Tab(label='Sites', value='sites'),
-                    dcc.Tab(label='Input measurements', value='input'),
-                    dcc.Tab(label='Inversion results', value='models'),
-                ],
+                children=[dcc.Tab(label='Sites', value='sites')],
+                style={'display': 'none'},
             ),
             html.Div(id='table-overview-status', style={'color': '#6c757d', 'padding': '6px'}),
             dash_table.DataTable(
@@ -1402,7 +1401,9 @@ class TableOverview(Panel):
 
             # internal per-line columns out; rounded floats; NA/NaN as empty cells (pd.NA in the nullable manual flags
             # can't be sent to the browser, which left the table empty)
-            dataframe = dataframe[[c for c in dataframe.columns if not str(c).startswith('_')]].copy()
+            columns = [c for c in dataframe.columns if not str(c).startswith('_')]
+            first = [c for c in ('site_id', 'misfit') if c in columns]   # misfit right after the site id
+            dataframe = dataframe[first + [c for c in columns if c not in first]].copy()
             for column in dataframe.columns:
                 if pd.api.types.is_float_dtype(dataframe[column]):
                     dataframe[column] = dataframe[column].round(4)

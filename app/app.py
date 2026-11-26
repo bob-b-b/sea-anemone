@@ -74,7 +74,7 @@ Sing_inv  = Single_site(    dataframe=sesh.data, rho=10 )
 u1        = Upload(session_files=session_files)
 
 from model3d_panel import Model3D
-from report_panel import ReportPanel
+from report_panel import ReportPanel, busy_overlay
 mod3d = Model3D()
 report_panel = ReportPanel()
 
@@ -110,6 +110,7 @@ app.layout = html.Div([
     dcc.Store(id='section-plain-click', data=None),
     dcc.Store(id='compare-state', data=None),
     html.Div(id='compare-window-container', children=[]),
+    busy_overlay(),   # covers the app while the report is generated
     dbc.Modal([
         dbc.ModalHeader(dbc.ModalTitle(id='borehole-compare-title')),
         dbc.ModalBody(dcc.Graph(id='borehole-compare-graph', style={'height': '65vh'})),
@@ -462,6 +463,35 @@ def update_model_on_interpret(_, invert_color):
 def update_3d_on_interpret(_):
     mod3d.dataframe = sesh.models.copy() if sesh.models is not None else None
     mod3d.selected = list(buf.selected)
+    return mod3d.render()
+
+
+SECTION_COLOUR_KEYS = ['vmin', 'vmax', 'reverse_colorscale', 'log_colorbar', 'quantity']
+
+
+@app.callback(
+    mod3d.output,
+    *[Input({'type': f'settings-{mod2.id}', 'key': key}, 'value') for key in SECTION_COLOUR_KEYS],
+    prevent_initial_call=True
+)
+def update_3d_colours(*values):
+    # the 3D view takes its colours from the model section: redrawn when those change (applied here as well, since
+    # the section's own settings callback may run after this one)
+    for key, value in zip(SECTION_COLOUR_KEYS, values):
+        if value is None or value == '':
+            continue
+        if key in ('vmin', 'vmax'):
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                continue
+            if value <= 0:
+                continue
+        elif key in ('reverse_colorscale', 'log_colorbar'):
+            value = value is True or value == 'true'
+        setattr(mod2.settings, key, value)
+    if mod3d.dataframe is None:
+        raise PreventUpdate
     return mod3d.render()
 
 
