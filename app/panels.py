@@ -1350,7 +1350,23 @@ class TableOverview(Panel):
                 children=[dcc.Tab(label='Sites', value='sites')],
                 style={'display': 'none'},
             ),
-            html.Div(id='table-overview-status', style={'color': '#6c757d', 'padding': '6px'}),
+            html.Div([
+                html.Span(id='table-overview-status', style={'color': '#6c757d'}),
+                html.Span(id='table-selection-count', style={'fontWeight': 600, 'marginLeft': '12px'}),
+                html.Div(style={'flex': 1}),
+                dbc.Button('Select all filtered', id='table-select-all', size='sm', color='secondary', outline=True),
+                dbc.Button('Clear selection', id='table-select-none', size='sm', color='secondary', outline=True),
+                dbc.Button('Disable selected soundings', id='table-disable-selected', size='sm', color='danger'),
+                dbc.Button('Enable selected soundings', id='table-enable-selected', size='sm', color='success'),
+            ], style={'display': 'flex', 'alignItems': 'center', 'gap': '8px', 'padding': '4px 6px 8px 6px',
+                      'whiteSpace': 'nowrap', 'flexWrap': 'wrap'}),
+            dcc.ConfirmDialog(id='table-disable-confirm'),
+            dbc.Tooltip('Tick the rows to act on, or filter the table (e.g. type >5 under misfit) and press this to '
+                        'tick every row that passes the filter, on all pages.', target='table-select-all', placement='top'),
+            dbc.Tooltip('Switch off all gates of the ticked soundings (they turn grey on the map and are left out of '
+                        'the next inversion).', target='table-disable-selected', placement='top'),
+            dbc.Tooltip('Undo manual changes on the ticked soundings: their gates go back to what the automatic '
+                        'processing kept.', target='table-enable-selected', placement='top'),
             dash_table.DataTable(
                 id='table-overview-data',
                 data=[],
@@ -1358,6 +1374,9 @@ class TableOverview(Panel):
                 page_size=50,
                 sort_action='native',
                 filter_action='native',
+                row_selectable='multi',
+                selected_row_ids=[],
+                style_data_conditional=[{'if': {'state': 'selected'}, 'backgroundColor': '#fff3cd', 'border': '1px solid #e0c060'}],
                 fixed_rows={'headers': True},
                 style_table={'height': 'calc(100% - 48px)', 'overflowY': 'auto', 'overflowX': 'auto'},
                 style_cell={
@@ -1407,9 +1426,16 @@ class TableOverview(Panel):
             for column in dataframe.columns:
                 if pd.api.types.is_float_dtype(dataframe[column]):
                     dataframe[column] = dataframe[column].round(4)
+            numeric = {c for c in dataframe.columns if pd.api.types.is_numeric_dtype(dataframe[c]) and not pd.api.types.is_bool_dtype(dataframe[c])}
             dataframe = dataframe.astype(object).where(dataframe.notna(), None)
-            columns = [{'name': str(column), 'id': str(column)} for column in dataframe.columns]
-            return dataframe.to_dict('records'), columns, f'{len(dataframe)} rows'
+            # numeric columns filter as numbers ('>5'), not as text
+            columns = [{'name': str(column), 'id': str(column), **({'type': 'numeric'} if column in numeric else {})}
+                       for column in dataframe.columns]
+            records = dataframe.to_dict('records')
+            if 'site_id' in dataframe.columns:
+                for record in records:   # row id: the ticks stay on their sites through sorting, filtering, paging
+                    record['id'] = record['site_id']
+            return records, columns, f'{len(dataframe)} rows'
    
     
 import dash_bootstrap_components as dbc

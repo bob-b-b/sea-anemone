@@ -29,6 +29,7 @@ from dash_bootstrap_components import themes
 import dash_bootstrap_components as dbc
 from dash.dash import no_update
 import numpy as np
+import pandas as pd
 
 
 import plotly.basedatatypes
@@ -812,6 +813,85 @@ def table_row_click(cell, rows):
     select_sites([match[0]])
     return (map_selection_patch(), mod1.render(), dbdt1.render(), section_selection_patch(mod2),
             section_selection_patch(dbdt2), rhoa.render(), buf.store())
+
+
+@app.callback(
+    Output('table-overview-data', 'selected_row_ids'),
+    Input('table-select-all', 'n_clicks'),
+    Input('table-select-none', 'n_clicks'),
+    State('table-overview-data', 'derived_virtual_row_ids'),
+    prevent_initial_call=True
+)
+def table_select_all(_all, _none, filtered_ids):
+    # all rows that pass the table's filter (every page), or none
+    if ctx.triggered_id == 'table-select-none':
+        return []
+    return list(filtered_ids or [])
+
+
+def table_site_ids(row_ids):
+    """the session's site ids of table row ids (they come back from the browser as plain numbers)"""
+    if not row_ids or sesh.data is None:
+        return []
+    wanted = {str(r) for r in row_ids}
+    return [s for s in sesh.data['site_id'].unique() if str(s) in wanted]
+
+
+@app.callback(
+    m1.output, mod1.output, dbdt1.output, mod2.output, dbdt2.output, rhoa.output,
+    Output('data-buffer', 'data', allow_duplicate=True),
+    Output('table-selection-count', 'children'),
+    Input('table-overview-data', 'selected_row_ids'),
+    prevent_initial_call=True
+)
+def table_selection_changed(row_ids):
+    # the ticked soundings are selected everywhere (map, sections, sounding plots), as a selection on the map
+    sites = table_site_ids(row_ids)
+    count = f'{len(sites)} sounding(s) ticked' if sites else ''
+    if not sites:
+        return (no_update,) * 7 + (count,)
+    select_sites(sites)
+    return (map_selection_patch(), mod1.render(), dbdt1.render(), section_selection_patch(mod2),
+            section_selection_patch(dbdt2), rhoa.render(), buf.store(), count)
+
+
+@app.callback(
+    Output('table-disable-confirm', 'displayed'),
+    Output('table-disable-confirm', 'message'),
+    Input('table-disable-selected', 'n_clicks'),
+    State('table-overview-data', 'selected_row_ids'),
+    prevent_initial_call=True
+)
+def ask_disable_selected(_, row_ids):
+    sites = table_site_ids(row_ids)
+    if not sites:
+        raise PreventUpdate
+    shown = ', '.join(str(s) for s in sites[:15]) + (' ...' if len(sites) > 15 else '')
+    return True, (f'Disable all gates of {len(sites)} sounding(s)?\n\n{shown}\n\n'
+                  'They can be brought back with "Enable selected soundings".')
+
+
+@app.callback(
+    m1.output, dbdt1.output, dbdt2.output, rhoa.output,
+    Output('table-overview-refresh', 'data', allow_duplicate=True),
+    Input('table-disable-confirm', 'submit_n_clicks'),
+    Input('table-enable-selected', 'n_clicks'),
+    State('table-overview-data', 'selected_row_ids'),
+    prevent_initial_call=True
+)
+def set_selected_soundings(_disable, _enable, row_ids):
+    # disable: every gate of the ticked soundings off; enable: their manual changes undone, so the gates are as the
+    # automatic processing left them
+    sites = table_site_ids(row_ids)
+    if not sites:
+        raise PreventUpdate
+    value = False if ctx.triggered_id == 'table-disable-confirm' else pd.NA
+    for df in {id(d): d for d in [sesh.data, dbdt1.dataframe, dbdt2.dataframe, rhoa.dataframe] if d is not None}.values():
+        df.loc[df['site_id'].isin(sites), 'inuse_manual'] = value
+        df['inuse_manual'] = df['inuse_manual'].astype('boolean')
+        df['include'] = temframe.include_mask(df)
+    m1.dataframe = sesh.overview.copy()   # gates_used: soundings without gates turn grey
+    return m1.render(), dbdt1.render(), dbdt2.render(), rhoa.render(), uuid.uuid4().hex
 
 
 @app.callback(
