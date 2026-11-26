@@ -1026,11 +1026,27 @@ class Upload(Panel):
                         'textAlign': 'center',
                     },
                     multiple=True,
-                    accept='.zip',
+                    accept='.zip,.xyz,.gex',
                 ),
-                html.Small("Drop one or more .zip files of USF data (e.g. one per day). Soundings with different "
-                           "loop sizes are recognised and inverted with their own system settings.",
+                html.Small("Drop one or more .zip files of USF data (e.g. one per day), or TEM2Go data: the .xyz and .gex "
+                           "files exported by stb2xyz (or a .zip of them). Soundings with different loop sizes are "
+                           "recognised and inverted with their own system settings.",
                            style={'color': '#6c757d'}),
+                html.Details([
+                    html.Summary('TEM2Go averaging (towed / walked data)', style={'cursor': 'pointer', 'fontSize': '14px'}),
+                    html.Small('Raw records are averaged into soundings along the track, as Aarhus Workbench does '
+                               '(its defaults below). The averaging window widens with gate time; gates are disabled '
+                               'when their relative error is above STD max − 1 or the curve bends too sharply.',
+                               style={'color': '#6c757d'}),
+                    html.Div([
+                        html.Div([html.Label(label, style={'fontSize': '12px'}),
+                                  dcc.Input(id=f'tem2go-{key}', type='number', value=value, step='any', debounce=True,
+                                            style={'width': '100%'})], style={'width': '15%'})
+                        for key, label, value in (('distance', 'Sounding every [m]', 10), ('w1', 'Width at 10 µs [m]', 10),
+                                                  ('w2', 'Width at 0.1 ms [m]', 15), ('w3', 'Width at 1 ms [m]', 20),
+                                                  ('stdlm', 'STD max LM', 1.2), ('stdhm', 'STD max HM', 1.3))
+                    ], style={'display': 'flex', 'gap': '8px', 'marginTop': '6px'}),
+                ], style={'marginTop': '6px'}),
                 dbc.Checkbox(id='upload-append', value=False, label='Add to the loaded data (instead of starting a new project)',
                              style={'marginTop': '6px'}),
                 html.Div(id='output-data-upload'),

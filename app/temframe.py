@@ -61,6 +61,15 @@ def clean_doi(doi, bottom, xy):
     # a DOI just past the model bottom is only capped; one far beyond it is an extrapolation artefact
     valid = np.isfinite(doi) & (doi > 0) & (doi <= 1.5 * bottom)
     have_xy = np.isfinite(xy).all(axis=1)
+    # also an outlier: far deeper than the DOIs around it (a sounding 4x deeper than its neighbours had no data to
+    # support that)
+    if (valid & have_xy).sum() > 5:
+        from scipy.spatial import cKDTree
+        pts = np.flatnonzero(valid & have_xy)
+        k = min(6, len(pts))
+        _, near = cKDTree(xy[pts]).query(xy[pts], k=k)
+        neighbour_median = np.median(doi[pts][near[:, 1:]], axis=1)
+        valid[pts[doi[pts] > 2.5 * neighbour_median]] = False
     source, target = valid & have_xy, ~valid & have_xy
     if source.any() and target.any():
         from scipy.spatial import cKDTree

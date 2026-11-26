@@ -152,6 +152,13 @@ def test_clean_doi_fills_invalid_values_from_the_nearest_site():
     np.testing.assert_allclose(doi, [50, 50, 180, 180])
 
 
+def test_clean_doi_replaces_a_doi_far_deeper_than_its_neighbours():
+    xy = np.column_stack([np.arange(8) * 10., np.zeros(8)])
+    doi = temframe.clean_doi([40, 42, 38, 170, 41, 39, 40, 43], np.full(8, 180.), xy)
+    assert doi[3] < 50
+    np.testing.assert_allclose(np.delete(doi, 3), [40, 42, 38, 41, 39, 40, 43])
+
+
 def test_site_misfit_uses_enabled_gates_only():
     import pandas as pd
     df = pd.DataFrame({

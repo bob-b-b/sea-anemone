@@ -798,6 +798,8 @@ section_axis_outputs = [
     Input('upload-data', 'contents'),
     State('upload-data', 'filename'),
     State('upload-append', 'value'),
+    State('tem2go-distance', 'value'), State('tem2go-w1', 'value'), State('tem2go-w2', 'value'),
+    State('tem2go-w3', 'value'), State('tem2go-stdlm', 'value'), State('tem2go-stdhm', 'value'),
      running=[
          (Output("upload-data", "disabled"), True, False),
          (Output("data-loading-overlay", "style"), {
@@ -812,17 +814,36 @@ section_axis_outputs = [
      ],
     prevent_initial_call=True
 )
-def upload_file(contents, filenames, append):
+def upload_file(contents, filenames, append, t_distance, t_w1, t_w2, t_w3, t_stdlm, t_stdhm):
     global sesh
+    import base64, io, zipfile, tem2go
     if not contents:
         raise PreventUpdate
     n_outputs = 15 + len(section_axis_outputs)
-    zips = [(name, c) for name, c in zip(filenames or [''] * len(contents), contents)
-            if c.startswith('data:application/x-zip') or c.startswith('data:application/zip')
-            or c.startswith('data:application/x-zip-compressed') or (name or '').lower().endswith('.zip')]
-    if not zips:
-        print('data upload failed: no zip file in', filenames)
-        return [html.Div("Upload failed: drop one or more .zip files of USF data.")] + [no_update] * (n_outputs - 1)
+    filenames = filenames or [''] * len(contents)
+    # TEM2Go: .xyz/.gex files, dropped as they are or inside zips; everything else zipped USF data
+    tem2go_files, zips = {}, []
+    for name, c in zip(filenames, contents):
+        name = name or ''
+        raw = base64.b64decode(c.split(',')[-1])
+        if name.lower().endswith(('.xyz', '.gex')):
+            tem2go_files[name] = raw.decode('utf-8', errors='replace')
+        elif name.lower().endswith('.zip') or 'zip' in c[:60]:
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                members = [m for m in z.namelist() if m.lower().endswith(('.xyz', '.gex'))]
+                if members and not any(m.lower().endswith('.usf') for m in z.namelist()):
+                    tem2go_files.update({m: z.read(m).decode('utf-8', errors='replace') for m in members})
+                else:
+                    zips.append((name, c))
+    if not zips and not tem2go_files:
+        print('data upload failed: no data file in', filenames)
+        return [html.Div("Upload failed: drop .zip files of USF data, or TEM2Go .xyz + .gex files.")] + [no_update] * (n_outputs - 1)
+    number = lambda v, default: float(v) if v not in (None, '') else default
+    tem2go_settings = {
+        'sounding_distance': number(t_distance, 10.),
+        'widths': ((1e-5, number(t_w1, 10.)), (1e-4, number(t_w2, 15.)), (1e-3, number(t_w3, 20.))),
+        'std_max': {0: number(t_stdlm, 1.2), 1: number(t_stdhm, 1.3)},
+    }
 
     # each dropped zip is read on its own (one per day, loop size...) and they are merged into one survey; without
     # 'add to the loaded data' this starts a new project, so nothing of the previous data (lines, models) is kept
@@ -837,6 +858,13 @@ def upload_file(contents, filenames, append):
         except Exception as e:
             print(f'could not read {name}: {e}')
             failed.append(name)
+    if tem2go_files:
+        try:
+            sesh.merge_upload(*tem2go.from_files(tem2go_files, tem2go_settings))
+            zips.append(('TEM2Go', None))
+        except Exception as e:
+            print(f'could not read the TEM2Go files: {e}')
+            failed.append(f'TEM2Go files ({e})')
     if sesh.data is None:
         return [html.Div(f"Upload failed: no low + high moment soundings found in {', '.join(failed)}.")] + [no_update] * (n_outputs - 1)
 
