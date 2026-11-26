@@ -1497,8 +1497,10 @@ class HotKeyReminder(Panel):
                     html.Div(style={'width':'6px'}),
                     dbc.Button("Enable  [ctrl+e]", id='enableButton'),
                     ]),
-                    dbc.Button("🖼️ Export view (.png/.kmz)", id='exportViewButton', color='success', style={"display": "none"}),
-                    dbc.Button("🗺️ Export .shp", id='exportShpButton', color='success', style={"display": "none"}),
+                    html.Div([
+                        dbc.Button("🖼️ Export view (.png / .kmz)", id='exportViewButton', color='success', style={"display": "none"}),
+                        dbc.Button("🗺️ Export shapefiles (.shp)", id='exportShpButton', color='success', style={"display": "none"}),
+                    ], style={'display': 'flex', 'gap': '8px'}),
                     html.Div(dbc.Toast(id="export-toast", header="Export", is_open=False, dismissable=True, duration=12000,
                                        icon="success", style={"position": "fixed", "top": "80px", "right": "20px", "width": 380, "zIndex": 9999})),
                     dbc.ButtonGroup([
@@ -1535,7 +1537,7 @@ class HotKeyReminder(Panel):
                                     }
                                 ),
                             html.Div(style={'width':'12px'}),
-                            dbc.Progress(id="buffer-progress",value=0,max=100,style={"height": "18px", "marginTop": "10px"}),
+                            dbc.Progress(id="buffer-progress",value=0,max=100,style={"height": "18px", "width": "120px"}),
                             html.Div(style={'width':'6px'}),
                             html.Div(id="buffer-progress-text", style={"fontSize": "14px"}),
                             ],
@@ -1631,40 +1633,37 @@ class HotKeyReminder(Panel):
             prevent_initial_call=True
         )
         def interpret_mode_ui(color):
-            # Interpret: no data processing (Disable / Enable hidden) and no buffer paging, but the exports
-            hidden = {"opacity": 0}
-            shown = {"opacity": 1}
-            export_hidden = {"display": "none"}
-            export_shown = {"display": "inline-block"}
-
+            # Interpret: no data processing (Disable / Enable) and no buffer paging, but the exports. What isn't
+            # used is taken out of the bar (display none), so the buttons that stay have room and keep to one line.
+            gone = {"display": "none"}
             if color != "primary":
                 return (
                 {},  # disableButton
                 {},  # enableButton
-                shown,  # beginning-buffer
-                shown,  # prev-buffer
-                shown,  # next-buffer
-                'Previous',  # highlight_prev
-                'Next',  # highlight_next
-                {"width": "70px","height": "32px","fontSize": "13px"},  # buffer-length-input
-                shown,  # buffer-progress
-                shown,  # buffer-progress-text
-                shown,  # buffer-length-label
-                export_hidden,
-                export_hidden,
+                {},  # beginning-buffer
+                {},  # prev-buffer
+                {},  # next-buffer
+                'Previous [<-]',  # highlight_prev
+                'Next [->]',  # highlight_next
+                {"width": "70px", "height": "32px", "fontSize": "13px"},  # buffer-length-input
+                {"height": "18px", "width": "120px"},  # buffer-progress
+                {"fontSize": "14px", "whiteSpace": "nowrap"},  # buffer-progress-text
+                {"color": "#555", "fontSize": "12px", "whiteSpace": "nowrap"},  # buffer-length-label
+                gone,
+                gone,
             )
             return (
-                export_hidden,  # disableButton
-                export_hidden,  # enableButton
-                hidden,  # beginning-buffer
-                hidden,  # prev-buffer
-                hidden,  # next-buffer
-                "Previous sounding",  # highlight_prev
-                "Next sounding",  # highlight_next
-                hidden,  # buffer-length-input
-                hidden,  # buffer-progress
-                hidden,  # buffer-progress-text
-                hidden,  # buffer-length-label
-                export_shown,
-                export_shown,
+                gone,  # disableButton
+                gone,  # enableButton
+                gone,  # beginning-buffer
+                gone,  # prev-buffer
+                gone,  # next-buffer
+                "◀ Previous sounding [←]",  # highlight_prev
+                "Next sounding [→] ▶",  # highlight_next
+                gone,  # buffer-length-input
+                gone,  # buffer-progress
+                gone,  # buffer-progress-text
+                gone,  # buffer-length-label
+                {},
+                {},
             )

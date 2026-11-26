@@ -761,6 +761,30 @@ def cross_panel_click(model_click, ttem_click, map_click, invert_layout_color, r
             section_selection_patch(dbdt2), rhoa.render(), buf.store())
 
 @app.callback(
+    m1.output, mod1.output, dbdt1.output, mod2.output, dbdt2.output, rhoa.output,
+    Output('data-buffer', 'data', allow_duplicate=True),
+    Input('table-overview-data', 'active_cell'),
+    State('table-overview-data', 'derived_viewport_data'),
+    prevent_initial_call=True
+)
+def table_row_click(cell, rows):
+    # a click on a row of the table (any tab: sites, measurements, models) selects its sounding everywhere, as a
+    # click on the map does; active_cell's row counts within the page as shown (sorted / filtered)
+    if not cell or not rows or cell.get('row') is None or cell['row'] >= len(rows):
+        raise PreventUpdate
+    site_id = rows[cell['row']].get('site_id')
+    if site_id is None or sesh.data is None:
+        raise PreventUpdate
+    known = sesh.data['site_id'].unique()
+    match = [s for s in known if str(s) == str(site_id) or (isinstance(site_id, (int, float)) and s == site_id)]
+    if not match:
+        raise PreventUpdate
+    select_sites([match[0]])
+    return (map_selection_patch(), mod1.render(), dbdt1.render(), section_selection_patch(mod2),
+            section_selection_patch(dbdt2), rhoa.render(), buf.store())
+
+
+@app.callback(
     Output("inv-log-poll", "n_intervals"),
     Input("invert_all_button", "n_clicks"),
     Input("invert_default_button", "n_clicks"),

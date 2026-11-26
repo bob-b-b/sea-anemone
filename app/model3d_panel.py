@@ -17,8 +17,10 @@ from model import colour_range, colourbar_ticks, colour_title, section_values
 
 @nosj
 class Model3DSettings(PanelSettings):
-    # colours (range, conductivity, reversed, log colour bar) follow the model section's settings
+    # colour range, reversal and log colour bar follow the model section's settings
     z: Literal['elevation', 'depth'] = field(default='elevation', metadata={'title': 'Vertical axis'})
+    quantity: Literal['as model section', 'resistivity', 'conductivity'] = field(
+        default='as model section', metadata={'title': 'Show'})
     # 0: automatic, so the models' depth is about a quarter of the survey's width (at 1:1 a survey several km wide
     # turns 100-200 m deep models into a flat sheet)
     vertical_exaggeration: float = field(default=0.0, metadata={'title': 'Vertical exaggeration (0: automatic)'})
@@ -52,9 +54,16 @@ class Model3D(Panel):
             setattr(self, key, value)
 
     def colour_settings(self):
-        """colours as in the model section (range, conductivity, reversed)"""
+        """colours as in the model section (range, reversed, log colour bar), resistivity or conductivity as chosen
+        here"""
         from __main__ import mod2
-        return mod2.settings
+        from types import SimpleNamespace
+        section = mod2.settings
+        quantity = self.settings.quantity if self.settings.quantity in ('resistivity', 'conductivity') else \
+            getattr(section, 'quantity', 'resistivity')
+        return SimpleNamespace(vmin=section.vmin, vmax=section.vmax, quantity=quantity,
+                               reverse_colorscale=getattr(section, 'reverse_colorscale', False),
+                               log_colorbar=getattr(section, 'log_colorbar', False))
 
     @staticmethod
     def project(lat, lon, zone=None):
@@ -154,8 +163,9 @@ class Model3D(Panel):
         faces = np.array([[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [0, 4, 5], [0, 5, 1],
                           [1, 5, 6], [1, 6, 2], [2, 6, 7], [2, 7, 3], [3, 7, 4], [3, 4, 0]])
         faces = (faces[None] + (np.arange(n) * 8)[:, None, None]).reshape(-1, 3)
-        hover = [f'site {s}<br>{t:.1f}-{b:.1f} m depth<br>ρ = {r:.1f} Ω·m' for s, t, b, r in
-                 zip(df['site_id'], df['top_depth'], df['bottom_depth'], df['resistivity'])]
+        conductivity = getattr(colours, 'quantity', 'resistivity') == 'conductivity'
+        hover = [f'site {s}<br>{t:.1f}-{b:.1f} m depth<br>' + (f'σ = {1000. / r:.3g} mS/m' if conductivity else f'ρ = {r:.1f} Ω·m')
+                 for s, t, b, r in zip(df['site_id'], df['top_depth'], df['bottom_depth'], df['resistivity'])]
         return go.Mesh3d(x=vx, y=vy, z=vz, i=faces[:, 0], j=faces[:, 1], k=faces[:, 2], intensity=np.repeat(value, 8),
                          intensitymode='vertex', colorscale=RESISTIVITY_COLORSCALE, reversescale=bool(getattr(colours, 'reverse_colorscale', False)),
                          cmin=zmin, cmax=zmax, showscale=showscale, opacity=opacity, flatshading=True,

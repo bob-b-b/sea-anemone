@@ -16,6 +16,18 @@
     box-sizing: border-box;
 }
 
+/* bottom button bar: buttons grow sideways (one line of text), never taller */
+#processing_buttons .btn {
+    white-space: nowrap;
+    padding-left: 14px;
+    padding-right: 14px;
+}
+#processing_buttons > div:first-child {
+    gap: 8px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+}
+
 /* sounding / comparison windows of the model section (compare_windows.py, assets/compare_windows.js) */
 .compare-window {
     position: fixed;
