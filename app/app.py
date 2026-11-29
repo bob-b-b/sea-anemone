@@ -486,12 +486,15 @@ def cross_panel_click(model_click, ttem_click, map_click, invert_layout_color, r
 
     if not click_data or 'points' not in click_data:
         raise PreventUpdate
-    if trigger_id == 'tTEM':
+    if trigger_id in ('tTEM', 'model_section'):
+        # nearest-x lookup: plotly click x values (heatmap bins, float rounding) rarely equal a row exactly
         x_value = click_data['points'][0]['x']
-        site_id = dbdt2.dataframe.query(f'{dbdt2.settings.x_axis} == @x_value')['site_id'].iloc[0]
-    elif trigger_id == 'model_section':
-        x_value = click_data['points'][0]['x']
-        site_id = mod2.dataframe.query(f'{mod2.settings.x_axis} == @x_value')['site_id'].iloc[0]
+        panel = dbdt2 if trigger_id == 'tTEM' else mod2
+        df = panel.dataframe
+        if df is None or len(df) == 0:
+            raise PreventUpdate
+        xs = df[panel.settings.x_axis].to_numpy(dtype=float, na_value=np.nan)
+        site_id = df['site_id'].iloc[int(np.nanargmin(np.abs(xs - x_value)))]
     elif trigger_id == 'map':
         if m1._layers[click_data['points'][0]['curveNumber']] in ('buffer', 'sites', 'highlight'):
             x_value,y_value = click_data['points'][0]['lon'],click_data['points'][0]['lat']
@@ -866,7 +869,8 @@ def handle_url_hash(url_hash, model):
 
 if __name__ == "__main__":
     try:
-        app.run(port=8050, debug=True, dev_tools_hot_reload=True)
+        debug = os.environ.get("ANEMONE_DEBUG", "0") == "1"
+        app.run(port=8050, debug=debug, use_reloader=debug, dev_tools_hot_reload=debug)
     except Exception as e:
         print(f"Error running app: {e}")
     finally:

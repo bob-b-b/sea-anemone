@@ -11,6 +11,8 @@ __pycache__/
 build/
 develop-eggs/
 dist/
+dist-mingw/
+dist-dbg/
 downloads/
 eggs/
 .eggs/
@@ -179,3 +181,4 @@ app/recent_projects.txt
 cache/*
 *.exe
 *.zip
+nuitka-crash-report.xml

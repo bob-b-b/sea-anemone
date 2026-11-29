@@ -15,7 +15,7 @@ set "CLEANFLAG=%~5"
 
 if "%APPNAME%"=="" set "APPNAME=SeaAnemone"
 if "%ICON%"=="-" set "ICON="
-if "%DISTDIR%"=="" set "DISTDIR=dist"
+if "%DISTDIR%"=="" set "DISTDIR=dist-mingw"
 if "%BUILDMODE%"=="" set "BUILDMODE=standalone"
 
 set "ROOT=%~dp0"
@@ -36,7 +36,7 @@ if /I "%CLEANFLAG%"=="clean" (
   for /d %%D in ("%DISTABS%\*.dist") do rd /s /q "%%~fD"
 )
 
-set "NUITKA_ARGS=--windows-console-mode=disable --output-dir="%DISTDIR%" --assume-yes-for-downloads --low-memory --enable-plugin=tk-inter --module-parameter=torch-disable-jit=yes --include-package=plotly.graph_objs --include-module=plotly.graph_objs._figure --include-package=_plotly_utils --include-package=narwhals --nofollow-import-to=plotly.matplotlylib.mplexporter.tests --nofollow-import-to=IPython --nofollow-import-to=pytest"
+set "NUITKA_ARGS=--mingw64 --windows-console-mode=disable --output-dir="%DISTDIR%" --assume-yes-for-downloads --jobs=8 --enable-plugin=tk-inter --module-parameter=torch-disable-jit=yes --include-package=plotly.graph_objs --include-module=plotly.graph_objs._figure --include-package=_plotly_utils --include-package=narwhals --include-package-data=dash_flexlayout --include-package-data=dash_bootstrap_components --include-package-data=plotly --nofollow-import-to=plotly.matplotlylib.mplexporter.tests --nofollow-import-to=IPython --nofollow-import-to=pytest"
 
 if /I "%BUILDMODE%"=="onefile" (
   set "NUITKA_ARGS=%NUITKA_ARGS% --onefile"
@@ -65,9 +65,12 @@ echo [INFO] Output dir : %DISTDIR%
 echo [INFO] Entry file : %ENTRY%
 echo [INFO] Output abs : %DISTABS%
 echo.
-echo Running: python -m nuitka %NUITKA_ARGS%
+set "PYEXE=%ROOT%\.venv\Scripts\python.exe"
+if not exist "%PYEXE%" set "PYEXE=python"
+
+echo Running: "%PYEXE%" -m nuitka %NUITKA_ARGS%
 echo.
-python -m nuitka %NUITKA_ARGS%
+"%PYEXE%" -m nuitka %NUITKA_ARGS%
 
 if errorlevel 1 (
   echo.
