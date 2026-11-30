@@ -38,8 +38,8 @@ class BrowserLatencyTimer:
 
 def _reset_inversion_session(dash_module):
     with SAMPLE_ARCHIVE.open("rb") as archive:
-        data, forwards = dash_module.temframe.from_zip_content(archive.read())
-    session = dash_module.session.Session(data=data, forwards=forwards)
+        data, forwards, instrument_names = dash_module.temframe.from_zip_content(archive.read())
+    session = dash_module.session.Session(data=data, forwards=forwards, instrument_names=instrument_names)
     session.update_site_table()
 
     dash_module.sesh = session
@@ -50,9 +50,7 @@ def _reset_inversion_session(dash_module):
     dash_module.mod1.dataframe = session.models
     dash_module.mod2.dataframe = session.models
     dash_module.Multi_inv.dataframe = session.data.copy()
-    dash_module.Multi_inv.misfit = []
-    dash_module.Multi_inv.iterations = []
-    dash_module.Multi_inv.title = "Inversion in progress"
+    dash_module.Multi_inv.show_starting_model()
     dash_module.Sing_inv.dataframe = session.data.copy()
 
     main_module = sys.modules["__main__"]
@@ -161,6 +159,8 @@ def _benchmark_inversion_latency(
         expect(page).to_have_title("Sea Anemone")
 
         page.locator("#invert_layout").click()
+        # the invert view opens on the simple tab; the multi-site inversion button is on the next tab
+        page.get_by_text("Advanced inversion", exact=True).click()
         invert_button = page.locator("#invert_all_button")
         invert_button.wait_for(state="visible", timeout=30_000)
         expect(invert_button).to_be_enabled()

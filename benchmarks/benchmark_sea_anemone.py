@@ -16,7 +16,7 @@ from session import Session
 from panels import dbdtSection, dbdtSounding, rhoaSounding
 from model import ModelGraph
 from map import Map
-from inversion_panels import MultiInversion
+from inversion_panels import MultiInversion, build_depth_from_loop
 from anemone.inversion import LogResistivity
 from torch import tensor
 
@@ -25,9 +25,9 @@ from torch import tensor
 def sample_session():
     archive_path = ROOT / "Data" / "L003_S033_2025_1113_125719.zip"
     with archive_path.open("rb") as archive:
-        data, forwards = temframe.from_zip_content(archive.read())
+        data, forwards, instrument_names = temframe.from_zip_content(archive.read())
 
-    session = Session(data=data, forwards=forwards)
+    session = Session(data=data, forwards=forwards, instrument_names=instrument_names)
     sys.modules["__main__"].sesh = session
     session.update_site_table()
     return session
@@ -90,11 +90,12 @@ def test_load_usf_archive(benchmark):
         with archive_path.open("rb") as archive:
             return temframe.from_zip_content(archive.read())
 
-    data, forwards = benchmark.pedantic(
+    data, forwards, instrument_names = benchmark.pedantic(
         load_archive, rounds=3, iterations=1, warmup_rounds=0
     )
     assert len(data) > 0
     assert len(forwards) == 2
+    assert len(instrument_names) == 1
 
 
 @pytest.mark.benchmark(group="session loading")
@@ -209,7 +210,7 @@ def test_invert_single_site(benchmark, sample_session):
 def test_invert_all_sites(benchmark, sample_session):
     dmfwr = sample_session.dmfwr
     panel = MultiInversion(dataframe=sample_session.data)
-    depth = panel.build_depth_from_loop(time=sample_session.data.time.unique()[-1])
+    depth = build_depth_from_loop(sample_session.data.time.unique()[-1])
     rho = tensor(10.0).repeat(31)
     res_start = LogResistivity.smooth(rho, tensor(depth[:-1]))
     result = {}

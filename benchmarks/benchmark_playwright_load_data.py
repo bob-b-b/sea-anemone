@@ -18,7 +18,9 @@ def _is_upload_callback(response):
     except (TypeError, ValueError):
         return False
     return any(
-        item.get("id") == "upload-data" and item.get("property") == "contents"
+        isinstance(item, dict)
+        and item.get("id") == "upload-data"
+        and item.get("property") == "contents"
         for item in payload.get("inputs", [])
     )
 
@@ -50,8 +52,10 @@ def test_load_data_until_map_and_plots_are_usable(
             f"Sample archive upload callback returned HTTP "
             f"{upload_response.status}: {upload_response.text()[:1000]}"
         )
+        # the upload rebound the app module's sesh; panels read __main__.sesh
+        upload_benchmark_app.sync_main()
         expect(page.locator("#output-data-upload")).to_contain_text(
-            "File uploaded successfully", timeout=10_000
+            "file(s) loaded", timeout=10_000
         )
 
         page.locator("#process_layout").click()
@@ -80,7 +84,7 @@ def test_load_data_until_map_and_plots_are_usable(
                     map.getBoundingClientRect().height === 0) {
                     return false;
                 }
-                const mapTrace = map.data.find(trace => trace.name === "sites");
+                const mapTrace = map.data.find(trace => trace.name?.toLowerCase() === "sites");
                 const mapRows = mapTrace?.customdata?._inputArray ??
                     mapTrace?.customdata ?? [];
                 const mapSiteIds = mapRows.map(row => String(row[0]));

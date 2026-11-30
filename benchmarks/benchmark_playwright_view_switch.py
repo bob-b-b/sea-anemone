@@ -6,7 +6,7 @@ from playwright_selection_support import LINKED_GRAPHS
 
 
 WORKFLOW = (
-    ("invert_layout", "Invert", ("map", "multi_inv")),
+    ("invert_layout", "Invert", ("map", "simple_inv")),
     ("review_layout", "QC", ("map", "model_graph", "model_section")),
     ("interpret_layout", "Interpret", ("map", "model_section")),
     ("process_layout", "Process", ("map", *LINKED_GRAPHS)),

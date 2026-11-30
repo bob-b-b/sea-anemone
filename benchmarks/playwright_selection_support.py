@@ -31,10 +31,15 @@ class UploadBenchmarkApp:
     archive: Path
     expected_site_ids: list[str]
 
+    def sync_main(self):
+        """panels read __main__.sesh / __main__.buf etc.; __main__.sesh is a proxy that forwards to the app
+        module's sesh, so re-mirror after the app rebound anything"""
+        _mirror_app_globals(self.dash_module)
+
     def reset(self):
         empty_session = Session()
         self.dash_module.sesh = empty_session
-        self.main_module.sesh = empty_session
+        self.sync_main()
         for panel in (
             self.dash_module.m1,
             self.dash_module.dbdt1,
@@ -58,6 +63,47 @@ class PointClickBenchmarkApp:
     site_ids: list[str]
 
 
+# app code does `from __main__ import sesh, buf, m1, mod1, mod2, mod3d`; when the app is imported under another
+# name (as here), __main__ is the pytest process, so mirror the app's globals onto it
+MAIN_MIRROR_ATTRS = ("sesh", "buf", "m1", "mod1", "mod2", "mod3d")
+
+
+class _MainSeshProxy:
+    """Stands in for __main__.sesh: the app rebinds its own `sesh` global (e.g. on upload), while panels read
+    __main__.sesh, so forward attribute access to the app module's current sesh."""
+
+    def __init__(self, dash_module: ModuleType):
+        object.__setattr__(self, "_dash_module", dash_module)
+
+    def __getattr__(self, name):
+        return getattr(self._dash_module.sesh, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._dash_module.sesh, name, value)
+
+
+def _mirror_app_globals(dash_module: ModuleType):
+    main_module = sys.modules["__main__"]
+    main_module.sesh = _MainSeshProxy(dash_module)
+    for name in MAIN_MIRROR_ATTRS:
+        if name != "sesh" and hasattr(dash_module, name):
+            setattr(main_module, name, getattr(dash_module, name))
+
+
+def _save_main_attrs():
+    main_module = sys.modules["__main__"]
+    return {name: (hasattr(main_module, name), getattr(main_module, name, None)) for name in MAIN_MIRROR_ATTRS}
+
+
+def _restore_main_attrs(saved):
+    main_module = sys.modules["__main__"]
+    for name, (had, value) in saved.items():
+        if had:
+            setattr(main_module, name, value)
+        elif hasattr(main_module, name):
+            delattr(main_module, name)
+
+
 def _import_app(module_name: str, initial_session: Session):
     app_path = ROOT / "app" / "app.py"
     spec = importlib.util.spec_from_file_location(module_name, app_path)
@@ -65,22 +111,21 @@ def _import_app(module_name: str, initial_session: Session):
         raise RuntimeError(f"Unable to load application module from {app_path}")
     dash_module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = dash_module
+    # app modules do `from __main__ import sesh` already at import time
+    sys.modules["__main__"].sesh = initial_session
     spec.loader.exec_module(dash_module)
     dash_module.sesh = initial_session
+    _mirror_app_globals(dash_module)
     return dash_module
 
 
 @pytest.fixture(scope="module")
 def selection_app_url():
     with SAMPLE_ARCHIVE.open("rb") as archive:
-        data, forwards = temframe.from_zip_content(archive.read())
-    sample_session = Session(data=data, forwards=forwards)
+        data, forwards, instrument_names = temframe.from_zip_content(archive.read())
+    sample_session = Session(data=data, forwards=forwards, instrument_names=instrument_names)
     sample_session.update_site_table()
-    main_module = sys.modules["__main__"]
-    had_previous_session = hasattr(main_module, "sesh")
-    previous_session = getattr(main_module, "sesh", None)
-    main_module.sesh = sample_session
-
+    saved_main_attrs = _save_main_attrs()
     dash_module = _import_app("sea_anemone_benchmark_app", sample_session)
     dash_module.m1.dataframe = sample_session.overview
     dash_module.dbdt1.dataframe = sample_session.data.copy()
@@ -98,10 +143,7 @@ def selection_app_url():
     finally:
         server.shutdown()
         thread.join(timeout=5)
-        if had_previous_session:
-            main_module.sesh = previous_session
-        else:
-            del main_module.sesh
+        _restore_main_attrs(saved_main_attrs)
 
 
 @pytest.fixture(scope="module")
@@ -189,7 +231,7 @@ def upload_benchmark_app():
     if not UPLOAD_ARCHIVE.is_file():
         raise FileNotFoundError(f"Upload benchmark archive not found: {UPLOAD_ARCHIVE}")
     with UPLOAD_ARCHIVE.open("rb") as archive:
-        sample_data, _ = temframe.from_zip_content(archive.read())
+        sample_data, _, _ = temframe.from_zip_content(archive.read())
     expected_session = Session(data=sample_data)
     expected_site_ids = sorted(
         (
@@ -200,11 +242,9 @@ def upload_benchmark_app():
         key=float,
     )
 
+    saved_main_attrs = _save_main_attrs()
     main_module = sys.modules["__main__"]
-    had_previous_session = hasattr(main_module, "sesh")
-    previous_session = getattr(main_module, "sesh", None)
     empty_session = Session()
-    main_module.sesh = empty_session
     dash_module = _import_app("sea_anemone_upload_benchmark_app", empty_session)
 
     server = make_server("127.0.0.1", 0, dash_module.app.server, threaded=True)
@@ -221,10 +261,7 @@ def upload_benchmark_app():
     finally:
         server.shutdown()
         thread.join(timeout=5)
-        if had_previous_session:
-            main_module.sesh = previous_session
-        else:
-            del main_module.sesh
+        _restore_main_attrs(saved_main_attrs)
 
 
 def _site_ids_from_plot(graph):
@@ -257,7 +294,7 @@ def benchmark_selection_case(
 
     map_graph = page.locator("#map .js-plotly-plot")
     site_trace = map_graph.evaluate(
-        """gd => gd.data.findIndex(trace => trace.name === "sites")"""
+        """gd => gd.data.findIndex(trace => (trace.name ?? "").toLowerCase() === "sites")"""
     )
     assert site_trace >= 0, "Map site trace missing"
     site_count = map_graph.evaluate(
@@ -319,7 +356,7 @@ def benchmark_selection_case(
             ]
         selection_index += 1
         current_site_trace = map_graph.evaluate(
-            """gd => gd.data.findIndex(trace => trace.name === "sites")"""
+            """gd => gd.data.findIndex(trace => (trace.name ?? "").toLowerCase() === "sites")"""
         )
         assert current_site_trace >= 0, "Map site trace missing after selection"
 

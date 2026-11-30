@@ -28,7 +28,7 @@ def _point_click_position(page: Page, graph_id: str, site_id: str):
             const sameSite = value => String(value) === siteId;
 
             if (graphId === "map") {
-                const trace = gd.data.find(item => item.name === "sites");
+                const trace = gd.data.find(item => item.name?.toLowerCase() === "sites");
                 if (!trace) throw new Error("Map site trace missing");
                 const customdata = values(trace.customdata);
                 const index = customdata.findIndex(row =>
@@ -50,14 +50,21 @@ def _point_click_position(page: Page, graph_id: str, site_id: str):
             }
 
             if (graphId === "model_section") {
-                const trace = gd.data.find(item => item.type === "heatmap");
-                if (!trace) throw new Error("Model-section heatmap missing");
-                const x = values(trace.x).find(value => sameSite(value));
-                const yValues = values(trace.y);
-                if (x === undefined || !yValues.length) {
+                // the heatmap's x are column edges; the app maps a click back to a site
+                // through layout.meta (site_id / site_x), so click a site's own x
+                const meta = gd.layout.meta ?? {};
+                const siteIds = values(meta.site_id);
+                const siteXs = values(meta.site_x);
+                const index = siteIds.findIndex(value => sameSite(value));
+                if (index < 0 || !Number.isFinite(Number(siteXs[index]))) {
                     throw new Error(`Model-section site ${siteId} missing`);
                 }
-                const y = yValues[Math.floor(yValues.length / 2)];
+                const x = Number(siteXs[index]);
+                const yRange = values(gd.layout.yaxis?.range);
+                const y = (Number(yRange[0]) + Number(yRange[1])) / 2;
+                if (!Number.isFinite(y)) {
+                    throw new Error(`Model-section y range missing for site ${siteId}`);
+                }
                 const bounds = gd.getBoundingClientRect();
                 const position = {
                     x: bounds.left + gd._fullLayout.xaxis._offset +
@@ -139,6 +146,20 @@ def _prepare_graph_counters(page: Page, graph_ids: tuple[str, ...]):
                             ? point.customdata
                             : point.x;
                         while (Array.isArray(site)) site = site[0];
+                        if (graphId !== "map" && point.x != null) {
+                            // section panels plot x as a position, not a site id:
+                            // hit-test like the app, nearest meta.site_x to the click
+                            const meta = gd.layout.meta ?? {};
+                            const siteXs = meta.site_x ?? [];
+                            const siteIds = meta.site_id ?? [];
+                            let best = -1;
+                            let bestDist = Infinity;
+                            for (let i = 0; i < siteXs.length; i++) {
+                                const d = Math.abs(Number(siteXs[i]) - Number(point.x));
+                                if (d < bestDist) { bestDist = d; best = i; }
+                            }
+                            if (best >= 0) site = siteIds[best];
+                        }
                         graph.__pointClickExpectedSite = site;
                         window.dash_clientside.set_props(graphId, {
                             clickData: {
