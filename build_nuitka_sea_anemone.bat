@@ -36,7 +36,7 @@ if /I "%CLEANFLAG%"=="clean" (
   for /d %%D in ("%DISTABS%\*.dist") do rd /s /q "%%~fD"
 )
 
-set "NUITKA_ARGS=--mingw64 --windows-console-mode=disable --output-dir="%DISTDIR%" --assume-yes-for-downloads --jobs=8 --enable-plugin=tk-inter --module-parameter=torch-disable-jit=yes --include-package=plotly.graph_objs --include-module=plotly.graph_objs._figure --include-package=_plotly_utils --include-package=narwhals --include-package-data=dash_flexlayout --include-package-data=dash_bootstrap_components --include-package-data=plotly --nofollow-import-to=plotly.matplotlylib.mplexporter.tests --nofollow-import-to=IPython --nofollow-import-to=pytest"
+set "NUITKA_ARGS=--mingw64 --windows-console-mode=disable --output-dir="%DISTDIR%" --assume-yes-for-downloads --jobs=8 --enable-plugin=tk-inter --module-parameter=torch-disable-jit=yes --include-package=plotly.graph_objs --include-module=plotly.graph_objs._figure --include-package=_plotly_utils --include-package=narwhals --include-package-data=dash_flexlayout --include-package-data=dash_bootstrap_components --include-package-data=plotly --include-package-data=kaleido --include-package-data=choreographer --nofollow-import-to=plotly.matplotlylib.mplexporter.tests --nofollow-import-to=IPython --nofollow-import-to=pytest"
 
 if /I "%BUILDMODE%"=="onefile" (
   set "NUITKA_ARGS=%NUITKA_ARGS% --onefile"
