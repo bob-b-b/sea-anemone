@@ -1354,15 +1354,16 @@ class TableOverview(Panel):
                 html.Span(id='table-overview-status', style={'color': '#6c757d'}),
                 html.Span(id='table-selection-count', style={'fontWeight': 600, 'marginLeft': '12px'}),
                 html.Div(style={'flex': 1}),
-                dbc.Button('Select all filtered', id='table-select-all', size='sm', color='secondary', outline=True),
-                dbc.Button('Clear selection', id='table-select-none', size='sm', color='secondary', outline=True),
-                dbc.Button('Disable selected soundings', id='table-disable-selected', size='sm', color='danger'),
-                dbc.Button('Enable selected soundings', id='table-enable-selected', size='sm', color='success'),
+                dbc.Button('Select all', id='table-select-all', size='sm', color='secondary', outline=True),
+                dbc.Button('Clear', id='table-select-none', size='sm', color='secondary', outline=True),
+                dbc.Button('Disable', id='table-disable-selected', size='sm', color='danger'),
+                dbc.Button('Enable', id='table-enable-selected', size='sm', color='success'),
             ], style={'display': 'flex', 'alignItems': 'center', 'gap': '8px', 'padding': '4px 6px 8px 6px',
                       'whiteSpace': 'nowrap', 'flexWrap': 'wrap'}),
             dcc.ConfirmDialog(id='table-disable-confirm'),
-            dbc.Tooltip('Tick the rows to act on, or filter the table (e.g. type >5 under misfit) and press this to '
-                        'tick every row that passes the filter, on all pages.', target='table-select-all', placement='top'),
+            dbc.Tooltip('Click rows to tick/untick them (shift-click ticks a range). Or type in a column\'s filter '
+                        'box in the header (e.g. >5 for misfit) and press this to tick every row that passes the '
+                        'filter, on all pages.', target='table-select-all', placement='top'),
             dbc.Tooltip('Switch off all gates of the ticked soundings (they turn grey on the map and are left out of '
                         'the next inversion).', target='table-disable-selected', placement='top'),
             dbc.Tooltip('Undo manual changes on the ticked soundings: their gates go back to what the automatic '
@@ -1376,9 +1377,10 @@ class TableOverview(Panel):
                 filter_action='native',
                 row_selectable='multi',
                 selected_row_ids=[],
-                style_data_conditional=[{'if': {'state': 'selected'}, 'backgroundColor': '#fff3cd', 'border': '1px solid #e0c060'}],
                 fixed_rows={'headers': True},
-                style_table={'height': 'calc(100% - 48px)', 'overflowY': 'auto', 'overflowX': 'auto'},
+                # height/overflow are set in styles.css: the table fills the panel and only its body
+                # scroller (dt-table-container__row-1) scrolls, with always-visible scrollbars
+                style_table={'overflow': 'hidden'},
                 style_cell={
                     'minWidth': '100px',
                     'width': '140px',

@@ -103,6 +103,8 @@ app.layout = html.Div([
     dcc.Store(id='starting-model-selected',data=[]),
     dcc.Store(id='data-buffer',data={"length": 50, "start_site":0}),
     dcc.Store(id='table-overview-refresh', data=None),
+    dcc.Store(id='table-row-click', data=None),       # set by assets/table_overview.js on row clicks: {row, shift}
+    dcc.Store(id='table-click-anchor', data=None),    # last ticked row, the anchor for shift-click ranges
     dcc.Store(id='map-hover-site', data=None),
     dcc.Store(id='model-3d-camera', data=None),   # last camera of the 3D view (report, export)
     dcc.Store(id='export-request', data=None),
@@ -822,18 +824,58 @@ def table_row_click(cell, rows):
             section_selection_patch(dbdt2), rhoa.render(), buf.store())
 
 
-@app.callback(
-    Output('table-overview-data', 'selected_row_ids'),
-    Input('table-select-all', 'n_clicks'),
-    Input('table-select-none', 'n_clicks'),
-    State('table-overview-data', 'derived_virtual_row_ids'),
+# The ticked rows are managed entirely in the browser: assets/table_overview.js reports every row click
+# (row index + shift flag) through 'table-row-click', and this callback keeps selected_row_ids up to date.
+# Clicking a row ticks/unticks it; shift-click ticks the range from the last clicked row; the toolbar buttons
+# tick every row that passes the filter (every page) or none. The checkbox column itself is hidden (CSS).
+table_selection_js = """
+function(click, _all, _none, selected, virtualIds, pageCurrent, pageSize, anchor) {
+    const trig = window.dash_clientside.callback_context.triggered[0].prop_id.split('.')[0];
+    const same = (a, b) => String(a) === String(b);
+    // publish the ticked ids so assets/table_overview.js can highlight the rows itself (the hidden
+    // checkboxes do not reliably reflect an externally set selected_row_ids)
+    const publish = (sel, anch) => {
+        window.__qcSelectedIds = (sel || []).map(String);
+        if (window.anemoneQcApply) window.anemoneQcApply();
+        return [sel, anch];
+    };
+    if (trig === 'table-select-none') return publish([], null);
+    if (trig === 'table-select-all') return publish((virtualIds || []).slice(), null);
+    // two outputs, so no_update must be returned per output: a bare no_update makes the renderer's
+    // zip() do Array(NaN) -> "RangeError: Invalid array length", which kills all further callbacks
+    const skip = [window.dash_clientside.no_update, window.dash_clientside.no_update];
+    if (!click || click.row === null || click.row === undefined) return skip;
+    const ids = virtualIds || [];
+    const size = (typeof pageSize === 'number' && pageSize > 0) ? pageSize : ids.length;
+    const vi = (pageCurrent || 0) * size + click.row;   // data-dash-row counts within the shown page
+    if (vi < 0 || vi >= ids.length) return skip;
+    const rowId = ids[vi];
+    const sel = (selected || []).slice();
+    if (click.shift && anchor !== null && anchor !== undefined && ids.some(id => same(id, anchor))) {
+        const ai = ids.findIndex(id => same(id, anchor));
+        const lo = Math.min(ai, vi), hi = Math.max(ai, vi);
+        for (let i = lo; i <= hi; i++) if (!sel.some(s => same(s, ids[i]))) sel.push(ids[i]);
+        return publish(sel, anchor);
+    }
+    const j = sel.findIndex(s => same(s, rowId));
+    if (j >= 0) sel.splice(j, 1); else sel.push(rowId);
+    return publish(sel, rowId);
+}
+"""
+app.clientside_callback(
+    table_selection_js,
+    [Output('table-overview-data', 'selected_row_ids'),
+     Output('table-click-anchor', 'data')],
+    [Input('table-row-click', 'data'),
+     Input('table-select-all', 'n_clicks'),
+     Input('table-select-none', 'n_clicks')],
+    [State('table-overview-data', 'selected_row_ids'),
+     State('table-overview-data', 'derived_virtual_row_ids'),
+     State('table-overview-data', 'page_current'),
+     State('table-overview-data', 'page_size'),
+     State('table-click-anchor', 'data')],
     prevent_initial_call=True
 )
-def table_select_all(_all, _none, filtered_ids):
-    # all rows that pass the table's filter (every page), or none
-    if ctx.triggered_id == 'table-select-none':
-        return []
-    return list(filtered_ids or [])
 
 
 def table_site_ids(row_ids):
@@ -852,11 +894,10 @@ def table_site_ids(row_ids):
     prevent_initial_call=True
 )
 def table_selection_changed(row_ids):
-    # the ticked soundings are selected everywhere (map, sections, sounding plots), as a selection on the map
+    # the ticked soundings are selected everywhere (map, sections, sounding plots), as a selection on the map;
+    # an empty tick list clears the selection everywhere (e.g. after the Clear button)
     sites = table_site_ids(row_ids)
     count = f'{len(sites)} sounding(s) ticked' if sites else ''
-    if not sites:
-        return (no_update,) * 7 + (count,)
     select_sites(sites)
     return (map_selection_patch(), mod1.render(), dbdt1.render(), section_selection_patch(mod2),
             section_selection_patch(dbdt2), rhoa.render(), buf.store(), count)
@@ -875,7 +916,7 @@ def ask_disable_selected(_, row_ids):
         raise PreventUpdate
     shown = ', '.join(str(s) for s in sites[:15]) + (' ...' if len(sites) > 15 else '')
     return True, (f'Disable all gates of {len(sites)} sounding(s)?\n\n{shown}\n\n'
-                  'They can be brought back with "Enable selected soundings".')
+                  'They can be brought back with "Enable".')
 
 
 @app.callback(

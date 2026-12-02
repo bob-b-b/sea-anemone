@@ -68,3 +68,96 @@
     text-decoration: underline; /* Add underline to mimic hyperlink */
     cursor: pointer; /* Change cursor to pointer */
 } */
+/* Table Overview (QC): the tickbox column is hidden, rows are clicked to tick/untick (assets/table_overview.js) */
+#table-overview-data .dash-select-cell,
+#table-overview-data .dash-select-header {
+    display: none;
+}
+#table-overview-data td[data-dash-row] {
+    cursor: pointer;
+}
+
+/* every ticked row stays highlighted (assets/table_overview.js marks the rows; the hidden checkbox is the fallback) */
+#table-overview-data tr.qc-row-selected > td,
+#table-overview-data tr:has(.dash-select-cell input:checked) > td {
+    background-color: #fff3cd;
+    box-shadow: inset 0 0 0 1px #e0c060;
+}
+
+/* each column's filter box is the size of the header cell itself, always transparent (even while typing);
+   the asc/desc sort control stays on top of it on the left */
+#table-overview-data th.dash-header {
+    position: relative;
+}
+#table-overview-data th.dash-header .column-actions {
+    position: relative;
+    z-index: 2;
+}
+#table-overview-data th.dash-header input.qc-filter-input {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: auto;
+    padding: 6px 4px 6px 45%;   /* typed filter text indented right, the faded title stays visible on the left */
+    border: none;
+    background: transparent;
+    font-weight: normal;
+    font-size: 0.85em;
+    text-align: left;
+}
+#table-overview-data th.dash-header input.qc-filter-input:focus {
+    outline: none;
+    box-shadow: inset 0 -2px 0 #adb5bd;
+}
+/* while a filter box is being used, the column title fades out behind it */
+#table-overview-data th.dash-header .column-header-name {
+    transition: opacity 0.15s ease;
+}
+#table-overview-data th.dash-header.qc-filtering .column-header-name {
+    opacity: 0.25;
+}
+/* the native filter row is hidden (assets/table_overview.js hides it inline as well); its inputs still drive the filtering */
+#table-overview-data th.dash-filter,
+#table-overview-data tr:has(> th.dash-filter) {
+    display: none;
+}
+
+/* the table fills the QC panel and never grows past it: the panel/tab does not scroll, only the table body
+   does. This also keeps the header visible when a filter matches no rows (the container keeps its height) */
+#table_overview > #table-overview-data {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+#table-overview-data .dash-spreadsheet-container {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;   /* no scrollbars on the outer container */
+}
+#table-overview-data .dash-spreadsheet-inner {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+/* the body scroller owns both scrollbars and they are always visible: up/down on the right, left/right at
+   the bottom of the table */
+#table-overview-data .dt-table-container__row-1 {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: scroll;
+}
+
+/* the per-column fragments must keep their content width and overflow the scroller, not shrink to zero */
+#table-overview-data .dt-table-container__row-0 > div.cell,
+#table-overview-data .dt-table-container__row-1 > div.cell {
+    flex: 0 0 auto;
+}
+/* keep the column widths when a filter matches no rows (dash would otherwise shrink the empty table
+   and squash the header boxes) */
+#table-overview-data th.dash-header,
+#table-overview-data td.dash-cell {
+    min-width: 110px !important;
+}
