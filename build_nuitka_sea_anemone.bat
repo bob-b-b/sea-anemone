@@ -68,6 +68,20 @@ echo.
 set "PYEXE=%ROOT%\.venv\Scripts\python.exe"
 if not exist "%PYEXE%" set "PYEXE=python"
 
+rem Chrome for Testing, bundled with the app so kaleido report exports work on machines without Chrome.
+rem choreographer keeps its downloaded browser in the per-user data dir; the app finds the bundled
+rem copy through BROWSER_PATH (set in app/app.py).
+for /f "delims=" %%P in ('"%PYEXE%" -c "from choreographer.cli.defaults import default_download_path; print(default_download_path)"') do set "CHROME_DEPS=%%P"
+if not exist "%CHROME_DEPS%\chrome-*\chrome.exe" (
+  echo [INFO] Downloading Chrome for Testing into "%CHROME_DEPS%" ...
+  "%PYEXE%" -c "from choreographer.cli import get_chrome_sync; get_chrome_sync()"
+)
+if exist "%CHROME_DEPS%\chrome-*\chrome.exe" (
+  set "NUITKA_ARGS=%NUITKA_ARGS% --include-data-dir=\"%CHROME_DEPS%=chrome\""
+) else (
+  echo [WARN] No downloaded Chrome found; the app will need Chrome installed on the target machine for report exports.
+)
+
 echo Running: "%PYEXE%" -m nuitka %NUITKA_ARGS%
 echo.
 "%PYEXE%" -m nuitka %NUITKA_ARGS%

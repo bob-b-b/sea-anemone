@@ -5,6 +5,17 @@ fpath = os.path.dirname(os.path.abspath(__file__))
 if fpath not in sys.path:
     sys.path.append(fpath)
 
+# Report exports render through kaleido, which needs a Chrome/Chromium executable. The installer
+# bundles a Chrome for Testing copy next to the exe (see build_nuitka_sea_anemone.bat); point
+# choreographer at it via BROWSER_PATH when present (dev runs and user-set values are left alone).
+from pathlib import Path as _Path
+for _base in {_Path(sys.executable).resolve().parent, _Path(__file__).resolve().parent}:
+    if (_base / 'chrome').is_dir():
+        _hits = sorted((_base / 'chrome').glob('chrome-*/chrome.exe'))
+        if _hits:
+            os.environ.setdefault('BROWSER_PATH', str(_hits[0]))
+            break
+
 import session
 global sesh
 sesh =  None#session.Session.from_workbench("C:\\Users\\au646858\\Downloads\\tTEM_Aug_HM_MOD_inv.xyz")
