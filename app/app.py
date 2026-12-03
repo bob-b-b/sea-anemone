@@ -1342,18 +1342,32 @@ def handle_url_hash(url_hash, model):
     return res
 
 if __name__ == "__main__":
-    if os.environ.get('ANEMONE_KEEP_RUNNING', '0') != '1':
+    keep_running = os.environ.get('ANEMONE_KEEP_RUNNING', '0') == '1'
+    if not keep_running:
         import lifecycle
         lifecycle.install(app.server)   # stop when the browser window is closed
+    port = int(os.environ.get('ANEMONE_PORT', 8050))
+    if not keep_running and os.environ.get('WERKZEUG_RUN_MAIN', 'true') == 'true':
+        # open the app in the default browser once the server is up, so clicking the installed
+        # exe just works (WERKZEUG_RUN_MAIN guard: open once even with the dev reloader on)
+        import threading, time, urllib.request, webbrowser
+        def _open_browser():
+            url = f'http://127.0.0.1:{port}/'
+            for _ in range(240):
+                try:
+                    urllib.request.urlopen(url, timeout=1)
+                    break
+                except Exception:
+                    time.sleep(0.5)
+            webbrowser.open(url)
+        threading.Thread(target=_open_browser, daemon=True, name='anemone-open-browser').start()
     try:
         # Dash's in-browser error display stays on. The code reloader is opt-in (set ANEMONE_RELOAD=1): it starts a
         # second Python process that imports torch again, and without the watchdog package it polls every imported
         # file (thousands, with torch and plotly) about once a second, which made starting the app slow.
         reload = os.environ.get('ANEMONE_RELOAD', '0') == '1'
-        app.run(port=int(os.environ.get('ANEMONE_PORT', 8050)), debug=True, use_reloader=reload, dev_tools_hot_reload=reload)
+        app.run(port=port, debug=True, use_reloader=reload, dev_tools_hot_reload=reload)
     except Exception as e:
         print(f"Error running app: {e}")
     finally:
         print('Sea Anemone stopped.')
-
-#start msedge --app=http://127.0.0.1:8050/
