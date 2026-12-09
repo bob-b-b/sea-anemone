@@ -1281,7 +1281,14 @@ def handle_url_hash(url_hash, model):
     if url_hash.startswith('#load'):
         folder = url_hash.split('=')[1].replace('%20', ' ').replace('%22', '')
         print(f'loading session from folder: {folder}')
-        sesh = session.Session.from_folder(folder)
+        if not os.path.exists(os.path.join(folder, 'session.json')) \
+                and any(f.lower().endswith('.usf') for _r, _d, fs in os.walk(folder) for f in fs):
+            # not a saved session but a plain folder of USF files (the unzipped data): load it as new data,
+            # keeping the current working directory, as a dropped .zip does
+            sesh = session.Session(save_dir=sesh.save_dir)
+            sesh.merge_upload(*temframe.from_usf_folder(folder))
+        else:
+            sesh = session.Session.from_folder(folder)
         res[CWD_OUTPUT] = sesh.save_dir
 
         # drop what the panels still hold from the previous session; the session's own lines go to the map and,

@@ -221,10 +221,14 @@ def from_zip_content(zip_content):
 
 
 def from_usf_folder(folder_path):
+    """(data, forwards, instrument_names) from a plain folder of .usf files (the unzipped data), searched
+    recursively like a zip's namelist, so per-day subfolders are picked up too"""
     files = {}
-    for fname in [f for f in os.listdir(folder_path) if f.lower().endswith('.usf')]:
-        with open(os.path.join(folder_path, fname), 'rb') as f:
-            files[fname] = usf.Sweep.from_buffer(f, combine=False)
+    for root, _dirs, names in os.walk(folder_path):
+        for fname in [f for f in names if f.lower().endswith('.usf')]:
+            path = os.path.join(root, fname)
+            with open(path, 'rb') as f:
+                files[path] = usf.Sweep.from_buffer(f, combine=False)
     return from_instruments(group_by_instrument(files))
 
 

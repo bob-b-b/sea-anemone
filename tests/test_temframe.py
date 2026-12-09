@@ -168,3 +168,24 @@ def test_site_misfit_uses_enabled_gates_only():
         "inuse_manual": pd.array([pd.NA, pd.NA, False], dtype="boolean"),
     })
     assert temframe.site_misfit(df).loc[0] == 2.0
+
+
+def test_from_usf_folder_reads_plain_and_subfolders(tmp_path, fake_forwards, monkeypatch):
+    """a plain (unzipped) folder of .usf files loads like a zip: recursively, one sounding per lm+hm pair"""
+    import os
+    day1 = tmp_path / "day1"
+    day1.mkdir()
+    (tmp_path / "a.usf").write_bytes(b"x")
+    (day1 / "b.usf").write_bytes(b"x")
+    (tmp_path / "notes.txt").write_text("not data")
+
+    by_name = {"a.usf": sounding(100, 10.0), "b.usf": sounding(200, 10.001)}
+    monkeypatch.setattr(usf.Sweep, "from_buffer",
+                        lambda f, combine=False: by_name[os.path.basename(f.name)])
+
+    data, forwards, names = temframe.from_usf_folder(str(tmp_path))
+
+    assert len(names) == 1
+    assert len(forwards) == 2
+    assert set(data["site_id"]) == {0, 1}
+    assert not data.duplicated(["site_id", "system_id", "gate_id"]).any()
