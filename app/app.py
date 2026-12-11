@@ -1147,6 +1147,37 @@ def sync_mean_res_range(vmin, vmax, quantity, reverse):
     return m1.render()
 
 
+# the quantity the section's colour min/max boxes are currently expressed in (Ω·m or mS/m)
+_LIMITS_QUANTITY = {'quantity': getattr(mod2.settings, 'quantity', 'resistivity')}
+
+
+@app.callback(
+    Output({'type': f'settings-{mod2.id}', 'key': 'vmin'}, 'value'),
+    Output({'type': f'settings-{mod2.id}', 'key': 'vmax'}, 'value'),
+    Input({'type': f'settings-{mod2.id}', 'key': 'quantity'}, 'value'),
+    State({'type': f'settings-{mod2.id}', 'key': 'vmin'}, 'value'),
+    State({'type': f'settings-{mod2.id}', 'key': 'vmax'}, 'value'),
+    prevent_initial_call=True
+)
+def convert_colour_limits(quantity, vmin, vmax):
+    # colour min/max are in the units shown: switching resistivity <-> conductivity converts them (1000 / value, min and
+    # max swapped), so the colours stay where they were and the boxes always mean what the colour bar shows
+    from model import convert_limits
+    previous = _LIMITS_QUANTITY['quantity']
+    if quantity not in ('resistivity', 'conductivity') or quantity == previous:
+        raise PreventUpdate
+    _LIMITS_QUANTITY['quantity'] = quantity
+    try:
+        if float(vmin) <= 0 or float(vmax) <= 0:
+            raise ValueError
+        new_min, new_max = convert_limits(vmin, vmax)
+    except (TypeError, ValueError):
+        raise PreventUpdate
+    # set them here too: the section, map and 3D callbacks may already have run with the old numbers
+    mod2.settings.vmin, mod2.settings.vmax = new_min, new_max
+    return new_min, new_max
+
+
 
 @app.callback(
     [

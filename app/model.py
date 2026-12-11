@@ -4,13 +4,32 @@ import numpy as np
 import pandas as pd
 
 
-def colour_range(settings):
-    """(zmin, zmax) in log10 units of what is shown; vmin/vmax are always resistivities [Ω·m]"""
+def colour_limits(settings, quantity=None):
+    """the colour scale's (min, max) in units of `quantity` (default: the one shown). vmin/vmax are in the units of
+    what is shown: resistivity [Ω·m], or conductivity [mS/m]; conductivity = 1000 / resistivity"""
     vmin, vmax = max(float(settings.vmin), 1e-6), max(float(settings.vmax), 1e-6)
     if vmax <= vmin:
         vmax = vmin * 10
-    if getattr(settings, 'quantity', 'resistivity') == 'conductivity':
-        return np.log10(1000. / vmax), np.log10(1000. / vmin)
+    shown = getattr(settings, 'quantity', 'resistivity')
+    if quantity is None or quantity == shown:
+        return vmin, vmax
+    return 1000. / vmax, 1000. / vmin
+
+
+def resistivity_limits(settings):
+    """the colour scale's (min, max) as resistivities [Ω·m], whatever is shown"""
+    return colour_limits(settings, 'resistivity')
+
+
+def convert_limits(vmin, vmax):
+    """resistivity limits [Ω·m] <-> conductivity limits [mS/m] (min and max swap), rounded to 3 significant digits"""
+    nice = lambda v: float(f'{v:.3g}')
+    return nice(1000. / float(vmax)), nice(1000. / float(vmin))
+
+
+def colour_range(settings):
+    """(zmin, zmax) in log10 units of what is shown"""
+    vmin, vmax = colour_limits(settings)
     return np.log10(vmin), np.log10(vmax)
 
 
@@ -258,9 +277,10 @@ class ModelSectionSettings(PanelSettings):
     # the settings form shows them in this order, with these titles (as in the earlier version)
     x_axis: Literal['daytime', 'site_id'] = field(default='site_id', metadata={'title': 'x axis'})
     y_axis: Literal['depth', 'elevation'] = field(default='elevation', metadata={'title': 'y axis'})
-    # colour range, always as resistivities [Ω·m] (also when conductivity is shown); the colour bar shows the values
-    vmin: float = field(default=1.0, metadata={'title': 'Colour scale min [Ω·m]'})
-    vmax: float = field(default=500., metadata={'title': 'Colour scale max [Ω·m]'})
+    # colour range in the units shown: Ω·m for resistivity, mS/m for conductivity (converted when 'Show' changes,
+    # app.convert_colour_limits); the colour bar shows the values
+    vmin: float = field(default=1.0, metadata={'title': 'Colour scale min [Ω·m, or mS/m for conductivity]'})
+    vmax: float = field(default=500., metadata={'title': 'Colour scale max [Ω·m, or mS/m for conductivity]'})
     quantity: Literal['resistivity', 'conductivity'] = field(default='resistivity', metadata={'title': 'Show'})
     reverse_colorscale: bool = field(default=False, metadata={'title': 'Reverse colour scale'})
     # colour bar labelled with log10 of the values instead of the values

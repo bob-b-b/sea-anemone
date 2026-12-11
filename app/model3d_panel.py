@@ -64,7 +64,10 @@ class Model3D(Panel):
         section = mod2.settings
         quantity = self.settings.quantity if self.settings.quantity in ('resistivity', 'conductivity') else \
             getattr(section, 'quantity', 'resistivity')
-        return SimpleNamespace(vmin=section.vmin, vmax=section.vmax, quantity=quantity,
+        from model import colour_limits
+        # the section's limits are in its own units: convert them when this view shows the other quantity
+        vmin, vmax = colour_limits(section, quantity)
+        return SimpleNamespace(vmin=vmin, vmax=vmax, quantity=quantity,
                                reverse_colorscale=getattr(section, 'reverse_colorscale', False),
                                log_colorbar=getattr(section, 'log_colorbar', False))
 

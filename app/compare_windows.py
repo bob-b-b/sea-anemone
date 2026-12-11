@@ -238,7 +238,9 @@ def add_callbacks(app, section):
             item = ['tem', site.item() if hasattr(site, 'item') else site]
 
         s = section.settings
-        rho_range = (max(float(s.vmin), 1e-3), max(float(s.vmax), 2 * max(float(s.vmin), 1e-3)))   # the section's colour limits
+        from model import resistivity_limits
+        rmin, rmax = resistivity_limits(s)   # the section's colour limits as resistivities (also when it shows conductivity)
+        rho_range = (max(rmin, 1e-3), max(rmax, 2 * max(rmin, 1e-3)))
         state['n'] = state.get('n', 0) + 1
 
         if not click.get('multi'):

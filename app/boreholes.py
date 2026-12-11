@@ -217,8 +217,12 @@ def comparison_figure(boreholes, colors, bh_id, models, radius, colour_settings=
                                      line=dict(color=color, dash='dash', width=1), hovertemplate=f'DOI site {site_id}<extra></extra>'),
                           row=1, col=2)
             deepest = min(deepest, surface - doi)
-    lo = np.log10(getattr(colour_settings, 'vmin', 1)) - 0.3 if colour_settings is not None else 0
-    hi = np.log10(getattr(colour_settings, 'vmax', 1000)) + 0.3 if colour_settings is not None else 3
+    if colour_settings is not None:
+        from model import resistivity_limits   # the axis shows resistivity, also when the section shows conductivity
+        rmin, rmax = resistivity_limits(colour_settings)
+        lo, hi = np.log10(rmin) - 0.3, np.log10(rmax) + 0.3
+    else:
+        lo, hi = 0, 3
     fig.update_xaxes(visible=False, range=[0, 1], row=1, col=1)
     fig.update_xaxes(type='log', range=[lo, hi], title_text='Resistivity [Ω·m]', row=1, col=2, exponentformat='power')
     top = max(bh['elevation'], *(models.loc[models['site_id'] == s, 'elevation'].iloc[0] for s, _ in near)) if near else bh['elevation']
