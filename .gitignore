@@ -182,3 +182,5 @@ cache/*
 *.exe
 *.zip
 nuitka-crash-report.xml
+# session TODO checklist (not committed on purpose)
+TODO.md
