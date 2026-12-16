@@ -203,7 +203,7 @@ class Grid:
     """
     max_pixels = 60000
 
-    def __init__(self, lat, lon, pixel_size=None, buffer_pixel=4):
+    def __init__(self, lat, lon, pixel_size=None, buffer_pixel=4, pixel_scale=1.0):
         self.lat = lat
         self.lon = lon
         utm_x, utm_y, zone, letter = utm.from_latlon(lat.mean(), lon.mean())
@@ -213,6 +213,7 @@ class Grid:
         self.points_xy = np.column_stack((self.utm_x, self.utm_y))
         self.pixel_size = pixel_size
         self.buffer_pixel = buffer_pixel
+        self.pixel_scale = pixel_scale   # pixel_size as a fraction of the site spacing, when pixel_size is None
         self.calculate_grid()
 
     def calculate_grid(self):
@@ -226,7 +227,7 @@ class Grid:
                 spacing = np.median(nn[nn > 0]) if (nn > 0).any() else 25.
             else:
                 spacing = 25.
-            self.pixel_size = float(np.clip(spacing, 5., 2000.))
+            self.pixel_size = float(np.clip(spacing * self.pixel_scale, 5., 2000.))
         margin = self.buffer_pixel * self.pixel_size
         xmin, ymin = self.points_xy.min(axis=0) - margin
         xmax, ymax = self.points_xy.max(axis=0) + margin
@@ -335,6 +336,7 @@ class Map(Panel):
     show_nodata = True      # grey markers for sites without enabled data (off in some report maps)
     show_boreholes = True
     grid_buffer_pixel = 4   # how far (in grid cells) the mean-res map reaches around the sites
+    grid_pixel_scale = 1.0  # grid cell size as a fraction of the site spacing (the report uses finer cells)
     
 
     
@@ -709,11 +711,13 @@ class Map(Panel):
         src = models if {'latitude', 'longitude'} <= set(models.columns) else self.dataframe
         locs = src.groupby('site_id')[['latitude', 'longitude']].first().reindex(site_ids).values
         if (getattr(self, 'grid', None) is not None and np.array_equal(getattr(self, '_grid_locs', None), locs)
-                and self.grid.buffer_pixel == self.grid_buffer_pixel):
+                and self.grid.buffer_pixel == self.grid_buffer_pixel
+                and getattr(self, '_grid_scale', None) == self.grid_pixel_scale):
             return
-        self.grid = Grid(locs[:, 0], locs[:, 1], buffer_pixel=self.grid_buffer_pixel)
+        self.grid = Grid(locs[:, 0], locs[:, 1], buffer_pixel=self.grid_buffer_pixel, pixel_scale=self.grid_pixel_scale)
         self._grid_locs = locs
         self._grid_sites = site_ids
+        self._grid_scale = self.grid_pixel_scale
 
     def add_callbacks(self, app):
         super().add_callbacks(app)

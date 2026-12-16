@@ -17,8 +17,7 @@ import tempfile
 import numpy as np
 import plotly.graph_objects as go
 import plotly.io as pio
-from basepanel import parse_mean_res, RESISTIVITY_COLORSCALE
-from map import mean_res
+from basepanel import parse_mean_res
 
 REPORT_MARKERSIZE = 8
 REPORT_IMG_WIDTH = 1200
@@ -40,7 +39,13 @@ MAP_PLOT_HEIGHT_COLORBAR = REPORT_IMG_HEIGHT - MAP_MARGIN_COLORBAR['t'] - MAP_MA
 SCALE_ZONE_FRAC = 0.14
 BOTTOM_RESERVE_FRAC = 0.25
 REPORT_GRID_BUFFER_PIXEL = 6
+REPORT_GRID_PIXEL_SCALE = 0.5   # report mean-res grid cells at half the site spacing: finer than on screen
 FLUSH_CHUNK_SIZE = 15
+# one font size for everything written on the report maps, so flipping through the report is not jarring:
+# the legend text, the distance labels along the lines and the Easting/Northing axis titles
+REPORT_LEGEND_FONT = 13
+REPORT_LABEL_FONT = 13
+REPORT_AXIS_TITLE_FONT = 13
 
 REPORT_SECTIONS = [
     ('model_3d', '3D model view'),
@@ -174,10 +179,10 @@ def add_map_decorations(fig, view, has_colorbar=False, n_xticks=8, n_yticks=5,
     if not minimal:
         if north_style == 'arrow':
             # white up-arrow with a black outline, top-left of the map
-            _outlined_text(fig, "&#9650;", 0.04, 0.94, size=40, color='white', outline='black', weight=2)
+            _outlined_text(fig, "&#9650;", 0.04, 0.94, size=30, color='white', outline='black', weight=2)
         else:
             fig.add_annotation(text="N<br>&#9650;", x=0.97, y=0.95, xref='paper', yref='paper', showarrow=False,
-                               font=dict(size=20, color='black'), bgcolor='rgba(255,255,255,0.75)', borderpad=5)
+                               font=dict(size=16, color='black'), bgcolor='rgba(255,255,255,0.75)', borderpad=5)
     span = max(abs(east(mlat, lon1) - east(mlat, lon0)), 1.)
     bar = _nice_length(span * scale_frac)
     frac = min(bar / span, 0.4)
@@ -206,7 +211,7 @@ def add_map_decorations(fig, view, has_colorbar=False, n_xticks=8, n_yticks=5,
         if bar_px >= 170:
             labels.insert(1, (half, mid, 'center', 0))
         for xt, lbl, anchor, xs in labels:
-            _outlined_text(fig, lbl, xt, bar_y + tick * 0.8 + 0.006, size=18,
+            _outlined_text(fig, lbl, xt, bar_y + tick * 0.8 + 0.006, size=14,
                            xanchor=anchor, yanchor='bottom', color='white', outline='black', weight=1.5, xshift=xs)
     elif not minimal:
         fig.add_shape(type='rect', x0=x0 - 0.015, x1=x1 + 0.015, y0=zone_y(0.85), y1=zone_y(0.08), xref='paper', yref='paper',
@@ -265,9 +270,14 @@ def map_has_colorbar(m1):
     return m1.settings.plot_by in ('misfit', 'doi', 'date', 'mean-res')
 
 
-def render_map(m1):
-    """m1's figure as it would be shown, for print: cleaned and decorated"""
-    return add_map_decorations(clean_for_export(m1.render()), m1.settings.view, has_colorbar=map_has_colorbar(m1))
+def render_map(m1, plot_width=None, plot_height=None):
+    """m1's figure as it would be shown, for print: cleaned and decorated. plot_width/plot_height: the actual
+    map plot area in px, when the figure is not the default 1200x800 (the decorations are placed in px).
+    Compact decorations (small arrow, compact scale bar, round UTM grid), as on the basic report's line maps."""
+    return add_map_decorations(clean_for_export(m1.render()), m1.settings.view, has_colorbar=map_has_colorbar(m1),
+                               n_xticks=6, n_yticks=5, scale_frac=0.15, scale_zone_frac=0.07, compact_scale=True,
+                               north_style='arrow', round_grid=True,
+                               plot_width=plot_width, plot_height=plot_height)
 
 
 def direction_label(line_df):
@@ -341,6 +351,7 @@ def build_report_items(options=None, camera=None):
     m1.settings.meanres_markersize = max(2, opts['markersize'] // 2)
     m1.settings.legend = False
     m1.grid_buffer_pixel = REPORT_GRID_BUFFER_PIXEL
+    m1.grid_pixel_scale = REPORT_GRID_PIXEL_SCALE
     m1.dataframe = sites
     if has_bounds:
         view = _fit_view(sites['latitude'], sites['longitude'], zoom_offset=zoom_offset)
@@ -695,11 +706,11 @@ def _add_line_distance_labels(fig, line_df, view=None, plot_w=None, plot_h=None)
         lat, lon = line_df['latitude'].iloc[idx], line_df['longitude'].iloc[idx]
         if view is not None and plot_w is not None:
             fx, fy = _lonlat_to_paper(view, plot_w, plot_h, lon, lat)
-            _outlined_text(fig, f'{dist:.0f} m', fx, fy, size=13, color='white', outline='black', weight=1.5,
+            _outlined_text(fig, f'{dist:.0f} m', fx, fy, size=REPORT_LABEL_FONT, color='white', outline='black', weight=1.5,
                            xanchor='center', yanchor='middle', yshift=-18 if dist == 0 else 18)
         else:
             fig.add_annotation(x=frac, y=0.5, xref='paper', yref='paper', text=f'{dist:.0f} m', showarrow=False,
-                               font=dict(size=13, color='white'), bgcolor='rgba(0,0,0,0.55)')
+                               font=dict(size=REPORT_LABEL_FONT, color='white'), bgcolor='rgba(0,0,0,0.55)')
 
 
 def build_buffer_map_figure(line_df, buf_sites, line_id, dist_start, dist_end, zoom_offset=0.0):
@@ -742,12 +753,12 @@ def build_buffer_map_figure(line_df, buf_sites, line_id, dist_start, dist_end, z
         x1, y1 = _utm.from_latlon(ldf['latitude'].iloc[i1], ldf['longitude'].iloc[i1])[:2]
         ang = math.degrees(math.atan2(x1 - x0, y1 - y0))   # screen angle: x=east, y=north
         fx, fy = _lonlat_to_paper(view, plot_w, plot_h, ldf['longitude'].iloc[idx], ldf['latitude'].iloc[idx])
-        _outlined_text(fig, f'{dist:.0f} m', fx, fy, size=15, color='white', outline='black', weight=1.5,
+        _outlined_text(fig, f'{dist:.0f} m', fx, fy, size=REPORT_LABEL_FONT, color='white', outline='black', weight=1.5,
                        xanchor='center', yanchor='middle', textangle=ang)
     fig.update_layout(showlegend=True,
         legend=dict(x=0.98, y=0.98, xanchor='right', yanchor='top',
                     bgcolor='rgba(255,255,255,0.75)', bordercolor='lightgrey', borderwidth=1,
-                    font=dict(size=13)))
+                    font=dict(size=REPORT_LEGEND_FONT)))
     # minimal: no scale bar / north arrow on the buffer maps (the profile below carries the distance context)
     fig = add_map_decorations(fig, view, has_colorbar=False, n_xticks=6, n_yticks=5,
                               scale_frac=0.15, scale_zone_frac=0.07, label_angle=0, compact_scale=True,
@@ -757,9 +768,9 @@ def build_buffer_map_figure(line_df, buf_sites, line_id, dist_start, dist_end, z
     fig.add_shape(type='rect', x0=0, x1=1, y0=0, y1=1, xref='paper', yref='paper',
                   fillcolor='rgba(0,0,0,0)', line=dict(color='black', width=2))
     fig.add_annotation(text='Easting [m]', x=0.5, y=-0.040, xref='paper', yref='paper',
-                       showarrow=False, font=dict(size=13), xanchor='center', yanchor='top')
+                       showarrow=False, font=dict(size=REPORT_AXIS_TITLE_FONT), xanchor='center', yanchor='top')
     fig.add_annotation(text='Northing [m]', x=0.0, y=0.5, xref='paper', yref='paper', xshift=-58,
-                       showarrow=False, font=dict(size=13), textangle=-90, xanchor='right', yanchor='middle')
+                       showarrow=False, font=dict(size=REPORT_AXIS_TITLE_FONT), textangle=-90, xanchor='right', yanchor='middle')
     return fig, fig_w, fig_h
 
 
@@ -792,7 +803,7 @@ def _full_line_map(line_df, sites, line_id, zoom_offset, shared_view, plot_w, pl
     _add_line_distance_labels(fig, line_df, view=view, plot_w=plot_w, plot_h=plot_h)
     fig.update_layout(showlegend=True,
         legend=dict(x=0.98, y=0.98, xanchor='right', yanchor='top',
-                    bgcolor='rgba(255,255,255,0.75)', bordercolor='lightgrey', borderwidth=1, font=dict(size=13)))
+                    bgcolor='rgba(255,255,255,0.75)', bordercolor='lightgrey', borderwidth=1, font=dict(size=REPORT_LEGEND_FONT)))
     fig = add_map_decorations(fig, view, has_colorbar=False, n_xticks=6, n_yticks=5,
                               scale_frac=0.15, scale_zone_frac=0.07, label_angle=0, compact_scale=True,
                               north_style='arrow', round_grid=True, plot_width=plot_w, plot_height=plot_h)
@@ -800,9 +811,9 @@ def _full_line_map(line_df, sites, line_id, zoom_offset, shared_view, plot_w, pl
     fig.add_shape(type='rect', x0=0, x1=1, y0=0, y1=1, xref='paper', yref='paper',
                   fillcolor='rgba(0,0,0,0)', line=dict(color='black', width=2))
     fig.add_annotation(text='Easting [m]', x=0.5, y=-0.040, xref='paper', yref='paper',
-                       showarrow=False, font=dict(size=13), xanchor='center', yanchor='top')
+                       showarrow=False, font=dict(size=REPORT_AXIS_TITLE_FONT), xanchor='center', yanchor='top')
     fig.add_annotation(text='Northing [m]', x=0.0, y=0.5, xref='paper', yref='paper', xshift=-58,
-                       showarrow=False, font=dict(size=13), textangle=-90, xanchor='right', yanchor='middle')
+                       showarrow=False, font=dict(size=REPORT_AXIS_TITLE_FONT), textangle=-90, xanchor='right', yanchor='middle')
     return fig
 
 
@@ -818,9 +829,8 @@ def build_line_profile_figure(line_id, markersize=8, x_range=None, models_df=Non
     mod2 = panel_copy(live_mod2)
     mod2.settings.x_axis = f'line {line_id:.0f}'
     mod2.settings.y_axis = 'elevation'
-    mod2.settings.bars = False
-    mod2.settings.doi = False
-    mod2.settings.misfit = False
+    # bars / DOI / misfit and the colour settings (range, resistivity/conductivity, reversal, log colour bar)
+    # follow the user's live values, as on screen; only the boreholes stay off (print-specific)
     mod2.settings.boreholes = False
     mod2.buffer = None
     mod2.zoom_to_buffer = False
@@ -838,14 +848,18 @@ def build_line_profile_figure(line_id, markersize=8, x_range=None, models_df=Non
         title=dict(text=line_name.replace('line ', 'Line '), x=0.5, xanchor='center', font=dict(size=16)),
         xaxis_title='Distance [m]',
         yaxis_title='Elevation [m]',
-        margin=dict(l=70, r=20, t=50, b=150),
+        # room on the right for the misfit axis when the user shows it
+        margin=dict(l=70, r=70 if mod2.settings.misfit else 20, t=50, b=150),
         plot_bgcolor='white', paper_bgcolor='white',
         width=BASIC_PROFILE_WIDTH, height=BASIC_PROFILE_HEIGHT,
     )
     # the live figure may shrink the plot domain for its own colour bar; use the full area
     fig.update_xaxes(domain=[0, 1])
     fig.update_yaxes(domain=[0, 1])
-    # log-scale colour bar under the plot, labelled with resistivity values (as in the PDF: 1 to 200 Ohm.m)
+    # colour bar under the plot, as in the PDF reports: the render already set its ticks and colour scale from
+    # the live settings (resistivity/conductivity, reversal, log colour bar), so only its placement and title
+    # are adjusted here for print
+    from model import colour_title
     for trace in fig.data:
         if trace.type == 'heatmap' and trace.colorbar is not None:
             cb = trace.colorbar
@@ -859,24 +873,7 @@ def build_line_profile_figure(line_id, markersize=8, x_range=None, models_df=Non
             cb.xanchor = 'center'
             cb.len = 0.6
             cb.thickness = 16
-            cb.title = dict(text='Resistivity [Ohm.m]', side='bottom', font=dict(size=13))
-            # log ticks at the decades (1, 10, 100, ...) plus the range end, as in the PDF (1, 10, 100, 200)
-            zmin, zmax = float(trace.zmin), float(trace.zmax)
-            tickvals, ticktext = [], []
-            for d in range(int(math.floor(zmin)), int(math.ceil(zmax)) + 1):
-                lv = float(d)
-                if zmin - 1e-9 <= lv <= zmax + 1e-9:
-                    tickvals.append(lv)
-                    ticktext.append(f'{10 ** d:g}')
-            end_v = 10 ** zmax
-            if abs(end_v - round(end_v)) < 1e-6 and ticktext and f'{round(end_v):g}' != ticktext[-1]:
-                pass  # decade ticks already cover it
-            elif tickvals and abs(tickvals[-1] - zmax) > 1e-9:
-                tickvals.append(zmax)
-                ticktext.append(f'{end_v:g}')
-            cb.tickmode = 'array'
-            cb.tickvals = tickvals
-            cb.ticktext = ticktext
+            cb.title = dict(text=colour_title(mod2.settings), side='bottom', font=dict(size=REPORT_AXIS_TITLE_FONT))
     # white gridlines, as in the PDF
     fig.update_xaxes(showgrid=True, gridcolor='rgba(0,0,0,0.25)', zeroline=False,
                      showline=True, linecolor='black', mirror=True)
@@ -885,86 +882,17 @@ def build_line_profile_figure(line_id, markersize=8, x_range=None, models_df=Non
     return fig
 
 
-def build_mean_res_elevation_map(sites, interval_value, zoom_offset=0.0, dot_size=10, shared_view=None,
-                                 fig_w=None, fig_h=None, plot_w=None, plot_h_cb=None):
-    """mean resistivity map in an elevation slice, styled as in the PDF: the site dots themselves are coloured
-    by mean resistivity (bigger dots, no grid layer below), satellite background, compact scale bar,
-    horizontal UTM labels, colour bar underneath."""
-    from __main__ import sesh
-    import plotly.express as px
-    from model import colour_range, colour_ticks
-
-    kind, top, bot = parse_mean_res(interval_value)
-    values = mean_res(sesh.models, kind, top, bot)   # Series indexed by site_id, resistivity [Ω·m]
-    df = sites.copy()
-    df['mean_res'] = df['site_id'].map(values)
-    # sites without a value in this slice (below DOI, above ground, no model): not shown at all
-    df = df[df['mean_res'].notna()]
-    # the colour scale is built for log10(resistivity): map the log10 values, range in log10 units
-    with np.errstate(divide='ignore', invalid='ignore'):
-        df['mean_res_log'] = np.log10(df['mean_res'])
-
-    # use the shared view (computed from ALL sites, not just those with a value) when given
-    if shared_view is not None:
-        view = shared_view
-    else:
-        view = _fit_view(df['latitude'], df['longitude'], has_colorbar=True, zoom_offset=zoom_offset,
-                         padding=0.04, pad_lon=0.01, pad_top=0.09, bottom_reserve=0.06,
-                         plot_width=plot_w, plot_height=plot_h_cb)
-    zoom, center = view['map.zoom'], view['map.center']
-
-    # colour range from the model section's settings (same as the section uses), in log10 units
-    from __main__ import mod2 as live_mod2
-    settings = live_mod2.settings
-    zmin, zmax = colour_range(settings)
-
-    fig = px.scatter_map(df, lat='latitude', lon='longitude', zoom=zoom, center=center,
-                         color='mean_res_log',
-                         color_continuous_scale=RESISTIVITY_COLORSCALE,
-                         range_color=(zmin, zmax),
-                         custom_data=['site_id', 'mean_res'])
-    fig.update_traces(marker=dict(size=dot_size), name='Mean Res',
-                      hovertemplate='site %{customdata[0]}: %{customdata[1]:.1f} Ω·m<extra></extra>')
-    # colour bar: horizontal under the map, labelled with resistivity values (decades + range end)
-    cb_tickvals, cb_ticktext = [], []
-    for d in range(int(math.floor(zmin)), int(math.ceil(zmax)) + 1):
-        cb_tickvals.append(float(d))
-        cb_ticktext.append(f'{10 ** d:g}')
-    end_v = 10 ** zmax
-    if abs(zmax - round(zmax)) > 1e-9 and cb_tickvals:
-        cb_tickvals.append(zmax)
-        cb_ticktext.append(f'{end_v:g}')
-    fig.update_layout(
-        map_style="white-bg",
-        map_layers=[{"below": 'traces', "sourcetype": "raster",
-                     "source": ['https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}']}],
-        map=dict(zoom=zoom, center=center),
-        coloraxis_colorbar=dict(
-            orientation='h', y=-0.145, x=0.5, xanchor='center', yanchor='top',
-            len=0.85, thickness=22,
-            title=dict(text='Resistivity [Ohm.m]', side='bottom', font=dict(size=13)),
-            tickmode='array', tickvals=cb_tickvals, ticktext=cb_ticktext),
-        showlegend=False,
-    )
-    # UTM axes, compact scale bar, horizontal labels; extra top margin so the title clears the UTM numbers
-    fig = add_map_decorations(fig, view, has_colorbar=True, n_xticks=6, n_yticks=5,
-                              scale_frac=0.15, scale_zone_frac=0.07, label_angle=0, compact_scale=True,
-                              north_style='arrow', round_grid=True,
-                              plot_width=plot_w, plot_height=plot_h_cb)
-    fig.update_layout(margin=BASIC_MAP_MARGIN_CB)
-    # black border around the map plot area
-    fig.add_shape(type='rect', x0=0, x1=1, y0=0, y1=1, xref='paper', yref='paper',
-                  fillcolor='rgba(0,0,0,0)', line=dict(color='black', width=2))
-    # axis titles: Easting [m] directly below the map (above the colour bar), Northing [m] on the left
-    fig.layout.coloraxis.colorbar.title.text = 'Resistivity [Ohm.m]'
-    fig.add_annotation(text='Easting [m]', x=0.5, y=-0.038, xref='paper', yref='paper',
-                       showarrow=False, font=dict(size=13), xanchor='center', yanchor='top')
-    fig.add_annotation(text='Northing [m]', x=0.0, y=0.5, xref='paper', yref='paper', xshift=-58,
-                       showarrow=False, font=dict(size=13), textangle=-90, xanchor='right', yanchor='middle')
-    # title as in the PDF: 'Mean Resistivity Elevation Map : <top> - <bot> m'
-    fig.update_layout(title=dict(
-        text=f'Mean Resistivity Elevation Map : {top:g} - {bot:g} m',
-        x=0.5, xanchor='center', y=0.99, yanchor='top', font=dict(size=16, weight='bold')))
+def build_mean_res_elevation_map(m1, interval_value, shared_view=None, plot_w=None, plot_h_cb=None):
+    """mean resistivity map in an elevation slice, drawn by the map panel itself (plot_by 'mean-res'), as in the
+    advanced report: the inverse-distance-weighted grid around the sites (not coloured dots), blank below each
+    site's DOI, satellite background, compact scale bar, UTM grid. The colours come from the model section's
+    live settings via m1.res_panel (range, resistivity/conductivity, reversal, log colour bar)."""
+    m1.settings.view = shared_view
+    m1.settings.plot_by = 'mean-res'
+    m1.settings.mean_res = interval_value
+    m1.show_nodata = True
+    fig = render_map(m1, plot_width=plot_w, plot_height=plot_h_cb)
+    m1.settings.plot_by = ''
     return fig
 
 
@@ -1045,6 +973,7 @@ def build_basic_report_items(options=None, camera=None):
     m1.settings.meanres_markersize = max(2, markersize // 2)
     m1.settings.legend = False
     m1.grid_buffer_pixel = REPORT_GRID_BUFFER_PIXEL
+    m1.grid_pixel_scale = REPORT_GRID_PIXEL_SCALE
     m1.dataframe = sites
     # dynamic map figure size matching the data's aspect ratio (no dead space on either side), and one
     # shared view computed from ALL sites: every map in the report uses the same zoom and size
@@ -1140,17 +1069,15 @@ def build_basic_report_items(options=None, camera=None):
                 print(f'[basic report] line {line_id} skipped: {e}')
         chapter += 1
 
-    # mean resistivity elevation maps (site dots coloured by mean res, as in the PDF)
+    # mean resistivity elevation maps (the interpolated grid around the sites, blank below the DOI)
     if has_models and sites is not None and not sites.empty:
         intervals = [o['value'] for o in m1.mean_res_options('elevation')]
         if intervals:
             heading(f'{chapter}. Mean Resistivity Elevation Maps', 1)
             for interval in intervals:
                 try:
-                    fig = build_mean_res_elevation_map(sites, interval, zoom_offset=zoom_offset,
-                                                       dot_size=max(8, markersize + 2),
-                                                       shared_view=shared_view_cb,
-                                                       fig_w=fig_w, fig_h=fig_h, plot_w=plot_w, plot_h_cb=plot_h_cb)
+                    fig = build_mean_res_elevation_map(m1, interval, shared_view=shared_view_cb,
+                                                       plot_w=plot_w, plot_h_cb=plot_h_cb)
                     kind, top, bot = parse_mean_res(interval)
                     figure(fig, f'Mean resistivity, {top:g} to {bot:g} m elevation (blank below the DOI).', fig_w, fig_h)
                 except Exception as e:
@@ -1175,7 +1102,9 @@ def build_basic_report_items(options=None, camera=None):
             paragraph(intro_text)
         m1.settings.view = shared_view_cb if colorbar else shared_view
         m1.settings.plot_by, m1.show_nodata, m1.settings.legend = plot_by, show_nodata, legend
-        figure(render_map(m1), caption, REPORT_IMG_WIDTH, REPORT_IMG_HEIGHT, img_w_in=6.0)
+        # every map in the basic report uses the same (data-aspect) figure size and plot area
+        figure(render_map(m1, plot_width=plot_w, plot_height=plot_h_cb if colorbar else plot_h),
+               caption, fig_w, fig_h, img_w_in=6.0)
         m1.show_nodata, m1.settings.legend, m1.settings.plot_by = True, False, ''
         chapter += 1
 
@@ -1204,13 +1133,18 @@ def build_basic_report_items(options=None, camera=None):
 
 
 def generate_basic_report(save_path, options=None, camera=None):
-    """Write the basic report as a folder: a Word (.docx) and a PDF version side by side, plus a 'figures'
-    subfolder with each figure as an individual PNG. save_path is the .docx path; the folder is its parent
-    (or save_path minus the extension when no working directory is set).
-    Returns (report_folder, dropped_maps_count)."""
+    """Write the basic report as a folder: a Word (.docx) and a PDF version side by side, a 'figures' subfolder
+    with each figure as an individual PNG, a 'gis' subfolder (per-layer shapefiles, one combined .gpkg and a
+    .kmz for Google Earth), a <base>_sites.xlsx with the site table and a <base>.nc with the data and models in
+    the USGS GS (GSPy) data standard. save_path is the .docx path; the folder is its parent (or save_path minus
+    the extension when no working directory is set).
+    Returns (report_folder, dropped_maps_count, extras) with extras = {'gis': [...], 'gis_skipped': [...],
+    'excel': path or None, 'gspy': path or None, 'errors': {item: message}} — each of the GIS/Excel/GSPy
+    exports runs on its own and never fails the report; a failed one is reported in extras['errors']."""
     from docx import Document
     REPORT_PROGRESS.update(current=0, total=0, label='Preparing figures...', done=False, error=None)
     tmpdir = tempfile.mkdtemp(prefix='sea_anemone_basic_report_')
+    extras = {'gis': [], 'gis_skipped': [], 'excel': None, 'gspy': None, 'errors': {}}
     try:
         items = build_basic_report_items(options, camera)
         # the export folder: next to the .docx, named after it
@@ -1237,8 +1171,27 @@ def generate_basic_report(save_path, options=None, camera=None):
             _write_pdf(pdf_path, items, fig_dir, logo_path if os.path.exists(logo_path) else None)
         except Exception as e:
             print(f'[basic report] PDF generation skipped: {e}')
+        # GIS files (shapefiles, combined GeoPackage, KMZ), the site table as Excel and the data/model in the
+        # GS (GSPy) standard, next to the documents — each on its own, so one failing (e.g. a missing package)
+        # does not skip the others
+        from exports import export_gis_bundle, export_site_table_excel, export_gspy
+
+        def _try_export(item, fn):
+            try:
+                return fn()
+            except Exception as e:
+                msg = str(e)
+                if isinstance(e, ModuleNotFoundError) and e.name:
+                    msg = f"package '{e.name}' not installed (pip install {e.name})"
+                extras['errors'][item] = msg
+                print(f'[basic report] {item} export skipped: {msg}')
+                return None
+
+        extras['gis'], extras['gis_skipped'] = _try_export('gis', lambda: export_gis_bundle(os.path.join(report_dir, 'gis'), base)) or ([], [])
+        extras['excel'] = _try_export('excel', lambda: export_site_table_excel(os.path.join(report_dir, f'{base}_sites.xlsx')))
+        extras['gspy'] = _try_export('gspy', lambda: export_gspy(os.path.join(report_dir, f'{base}.nc'), base))
         REPORT_PROGRESS['label'] = 'Done'
-        return report_dir, dropped
+        return report_dir, dropped, extras
     except Exception as e:
         REPORT_PROGRESS['error'] = str(e)
         raise

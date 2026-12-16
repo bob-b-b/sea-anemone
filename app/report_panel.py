@@ -95,7 +95,9 @@ class ReportPanel(Panel):
             html.Div([
                 html.H5('Generate report'),
                 html.Div('One click builds a report with, for each drawn line, a map of the line and TEM sites '
-                         'followed by its resistivity profile, then mean-resistivity elevation maps.',
+                         'followed by its resistivity profile, then mean-resistivity elevation maps — plus GIS '
+                         'files (shapefiles, GeoPackage, KMZ), the site table as Excel and the data/model in the '
+                         'GS (GSPy) standard, all in the report folder.',
                          style={'fontSize': '13px', 'color': '#555', 'marginBottom': '12px'}),
                 dbc.Button('📄 Generate report', id='basic-report-generate-button', color='primary', style={'width': '100%'}),
                 html.Div(id='basic-report-status', style={'marginTop': '8px', 'fontSize': '13px', 'whiteSpace': 'pre-line'}),
@@ -420,17 +422,27 @@ class ReportPanel(Panel):
             path = os.path.join(folder, 'Survey_report.docx')
             try:
                 settings = {'markersize': markersize, 'zoom_offset': zoom_offset}
-                report_dir, dropped = report.generate_basic_report(path, settings)
+                report_dir, dropped, extras = report.generate_basic_report(path, settings)
             except Exception as e:
                 print(f'Basic report generation failed: {e}')
                 return f'Report generation failed: {e}', no_update
             note = (f'\n{dropped} map(s) without the satellite background (it could not be downloaded).' if dropped else '')
-            # the export is a folder with the .docx, the .pdf and a figures/ subfolder of individual PNGs
+            # the export is a folder with the .docx, the .pdf, a figures/ subfolder of individual PNGs,
+            # a gis/ subfolder (shapefiles, .gpkg, .kmz) and the site table as Excel
             base = os.path.splitext(os.path.basename(path))[0]
+            gis_n = len(extras.get('gis') or [])
+            errs = extras.get('errors') or {}
+            def item_line(label, ok, err):
+                # written, or ran without error (may still be empty, e.g. no boreholes) -> no warning
+                return f'  {label}' + ('' if (ok or not err) else f' — NOT written: {err}')
             msg = (f'Report folder: {report_dir}\n'
                    f'  Word:  {base}.docx\n'
                    f'  PDF:   {base}.pdf\n'
-                   f'  figures/: individual PNGs{note}')
+                   f'  figures/: individual PNGs\n'
+                   + item_line(f'gis/: {gis_n} GIS file(s) (shapefiles, {base}.gpkg, .kmz)', bool(extras.get('gis')), errs.get('gis', '')) + '\n'
+                   + item_line(f'{base}_sites.xlsx: site table', bool(extras.get('excel')), errs.get('excel', '')) + '\n'
+                   + item_line(f'{base}.nc: data + models, GS (GSPy) standard', bool(extras.get('gspy')), errs.get('gspy', ''))
+                   + note)
             return msg, no_update
 
 

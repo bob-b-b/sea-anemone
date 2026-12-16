@@ -315,6 +315,13 @@ class dbdtSounding(Panel):
         return apply_gate_selection(fig, self)
 
 
+@nosj
+class rhoaSoundingSettings(dbdtSoundingSettings):
+    # what the y axis shows: apparent resistivity [Ω·m], or apparent conductivity [mS/m] (1000/rhoa);
+    # toggled by clicking the y-axis title (axis menu), like the other '▾' titles
+    quantity: Literal['resistivity', 'conductivity'] = field(default='resistivity', metadata={'title': 'Show'})
+
+
 class rhoaSounding(dbdtSounding):
 
     @staticmethod
@@ -353,6 +360,9 @@ class rhoaSounding(dbdtSounding):
             return [-1, 2.7]
         lo, hi = keep.min(), keep.max()
         pad = max(0.1, 0.05 * (hi - lo))
+        if self.settings.quantity == 'conductivity':
+            # log10(1000/rhoa) = 3 - log10(rhoa): the range flips around 3
+            return [3. - hi - pad, 3. - lo + pad]
         return [lo - pad, hi + pad]
 
     def _add_site_lines(self, fig, dataframe, y_axis):
@@ -389,12 +399,21 @@ class rhoaSounding(dbdtSounding):
 
 
     def __init__(self, **kwargs):
-        settings = kwargs.pop('settings', dbdtSoundingSettings(id='rhoa'))
+        settings = kwargs.pop('settings', rhoaSoundingSettings(id='rhoa'))
         super().__init__(id='rhoa', settings=settings)
         for key, value in kwargs.items():
             setattr(self, key, value)
         self.settings.dbdt_min = 0
         self.settings.dbdt_max = 3
+
+    def _apply_quantity(self, df_tmp):
+        """conductivity instead of resistivity on the y axis: sigma_a = 1000 / rho_a [mS/m]"""
+        if self.settings.quantity == 'conductivity':
+            with np.errstate(divide='ignore', invalid='ignore'):
+                df_tmp['rhoa'] = 1000. / df_tmp['rhoa']
+                if 'rhoa_syn' in df_tmp.columns:
+                    df_tmp['rhoa_syn'] = 1000. / df_tmp['rhoa_syn']
+        return df_tmp
 
 
     def compare_synthetic(self):
@@ -402,6 +421,7 @@ class rhoaSounding(dbdtSounding):
         df_tmp                                             = self.dataframe.sort_values(['site_id', 'system_id',  self.settings.x_axis])
         df_tmp['rhoa'] = self.to_rhoa(df_tmp['time'].values, np.abs(df_tmp['dbdt'].values))
         df_tmp['rhoa_syn'] = self.to_rhoa(df_tmp['time'].values, np.abs(df_tmp['dbdt_syn'].values))
+        self._apply_quantity(df_tmp)
         df_tmp['include'] = include_mask(df_tmp)
         df_tmp.loc[df_tmp['site_id'] == -1, 'include']  = False
 
@@ -457,6 +477,7 @@ class rhoaSounding(dbdtSounding):
 
         df_tmp                                             = self.dataframe.sort_values(['site_id', 'system_id',  self.settings.x_axis])
         df_tmp['rhoa'] = self.to_rhoa(df_tmp['time'].values, np.abs(df_tmp['dbdt'].values))
+        self._apply_quantity(df_tmp)
         df_tmp['include'] = include_mask(df_tmp)
         df_tmp.loc[df_tmp['site_id'] == -1, 'include']  = False
 
@@ -505,6 +526,17 @@ class rhoaSounding(dbdtSounding):
 
         return fig  
 
+    def add_axis_menus(self, fig):
+        super().add_axis_menus(fig)   # the x-axis menu (time / gate id)
+        # the y-axis title opens the resistivity/conductivity menu (the '▾' marks it clickable, as axismenu.js expects)
+        menus = dict((fig.layout.meta or {}).get('menus') or {})
+        menus['y'] = axis_menu({'type': f'settings-{self.id}', 'key': 'quantity'},
+                               [('Apparent resistivity', 'resistivity'), ('Apparent conductivity', 'conductivity')],
+                               self.settings.quantity)
+        title = axis_title(self.settings.quantity)          # 'Resistivity [Ω·m]' / 'Conductivity [mS/m]'
+        fig.update_layout(meta={'menus': menus},
+                          yaxis_title=f'Apparent {title[0].lower() + title[1:]} ▾')
+
     def render(self):
         fig = super().render()
 
@@ -513,7 +545,7 @@ class rhoaSounding(dbdtSounding):
             yaxis_range=self.rhoa_range(),
             xaxis_type="log" if self.settings.x_axis == 'time' else "linear",
             xaxis_title=axis_title(self.settings.x_axis),
-            yaxis_title="Apparent resistivity [Ω·m]",
+            yaxis_title=f'Apparent {axis_title(self.settings.quantity)[0].lower() + axis_title(self.settings.quantity)[1:]}',
             margin={"l": 75, "r": 50, "t": 10, "b": 50},
             dragmode='select',
             xaxis=dict(
